@@ -1,6 +1,6 @@
 {
   "name": "valuescale",
-  "version": "1.3.3",
+  "version": "1.3.4",
   "description": "Always-on-top grayscale projection for artists",
   "main": "main.js",
   "scripts": {
@@ -23,7 +23,7 @@
       "main.js",
       "auto-updater.js",
       "preload.js",
-      "index.html",
+      "index-1.3.4.html",
       "crop-selection.html",
       "panel.html",
       "assets/**",

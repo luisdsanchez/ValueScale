@@ -13,7 +13,7 @@ Build the single-file portable Windows x64 executable on a Windows x64 build mac
     npm install
     npm run dist:portable
 
-The output is `dist\ValueScale_1.3.2.exe`. Copy that file to a Windows 10 or later x64 computer and run it; Node.js, npm, and a separate app installation are not required on the target computer. The portable `.exe` is Windows-only and is not compatible with macOS, Linux, or Windows ARM devices. Windows 7, 8, and 8.1 are not supported by this Electron version.
+The output is `dist\ValueScale_1.3.4.exe`. Copy that file to a Windows 10 or later x64 computer and run it; Node.js, npm, and a separate app installation are not required on the target computer. The portable `.exe` is Windows-only and is not compatible with macOS, Linux, or Windows ARM devices. Windows 7, 8, and 8.1 are not supported by this Electron version.
 
 For development, run `npm start` after installing dependencies.
 
@@ -32,6 +32,7 @@ For development, run `npm start` after installing dependencies.
 - Enable **Show warm/cool map** to replace the grayscale view with a temperature map from the original captured colors. Red minus blue determines the position on the cool-blue to warm-orange scale; neutral grays, green and magenta sit at the neutral midpoint, and less intense colors appear closer to neutral.
 - The captured projection does not include the mouse pointer.
 - Use the camera button in the hover controls to copy the current filtered projection to your clipboard. A confirmation message appears when the screenshot is copied successfully.
+- Capture and screenshots retain the source resolution. The preview reuses its texture and redraws only when needed; creating a screenshot still temporarily requires full-resolution image buffers.
 
 Defaults: 4 gray values (6 total shades including black and white), with brightness
 and contrast adjustments both at 0. These neutral adjustments preserve the existing

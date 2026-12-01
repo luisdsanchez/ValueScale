@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 
-async function loadMain(savedSettings = null) {
+async function loadMain(savedSettings = null, timers = { setTimeout, clearTimeout }) {
   const handlers = {};
   const listeners = {};
   const writes = [];
@@ -17,6 +17,7 @@ async function loadMain(savedSettings = null) {
     constructor(options) {
       this.bounds = { x: 0, y: 0, width: options.width, height: options.height, ...options };
       this.messages = [];
+      this.events = {};
       this.webContents = { on() {}, once() {}, send: (...args) => { this.messages.push(args); } };
       windows.push(this);
     }
@@ -25,9 +26,10 @@ async function loadMain(savedSettings = null) {
     setVisibleOnAllWorkspaces() {}
     setContentProtection() {}
     loadFile() {}
-    on() {}
+    on(name, callback) { this.events[name] = callback; }
     focus() {}
     getBounds() { return this.bounds; }
+    isMaximized() { return false; }
     setBounds(bounds) { this.bounds = bounds; }
     isDestroyed() { return false; }
   }
@@ -70,8 +72,8 @@ async function loadMain(savedSettings = null) {
     __dirname: 'test',
     console,
     process,
-    setTimeout,
-    clearTimeout,
+    setTimeout: timers.setTimeout,
+    clearTimeout: timers.clearTimeout,
     Buffer,
     Uint8Array,
   });
@@ -113,10 +115,13 @@ test('screenshots save the PNG selected by the projection and respect cancellati
 });
 
 test('screenshot redraws the active filtered projection before encoding it', async () => {
-  const source = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.4.html'), 'utf8');
   const screenshot = source.match(/async function saveScreenshot\(\) \{[\s\S]*?\n\}/)[0];
   const sourceHelpers = source.match(/function getProjectionSource\(\) \{[\s\S]*?\n\}\n\nfunction getSourceCrop\(\) \{[\s\S]*?\n\}/)[0];
   const calls = [];
+  const canvases = [];
+  let lostContexts = 0;
+  let copyError = null;
   const track = { readyState: 'live' };
   const mockGl = {
     createProgram: () => ({}),
@@ -146,6 +151,7 @@ test('screenshot redraws the active filtered projection before encoding it', asy
     clearColor: () => {},
     clear: () => {},
     drawArrays: () => {},
+    getExtension: () => ({ loseContext: () => lostContexts++ }),
   };
   const context = {
     video: { srcObject: { getVideoTracks: () => [track] }, readyState: 2, videoWidth: 1920, videoHeight: 1080 },
@@ -158,26 +164,39 @@ test('screenshot redraws the active filtered projection before encoding it', asy
     document: {
       createElement: (tag) => {
         if (tag === 'canvas') {
-          return {
+          const canvas = {
             width: 0, height: 0,
             getContext: (type) => mockGl,
             toBlob: (callback) => {
-              calls.push('toBlob');
+              calls.push(['toBlob', canvas.width, canvas.height]);
               callback({ arrayBuffer: async () => new Uint8Array([1, 2]).buffer });
             }
           };
+          canvases.push(canvas);
+          return canvas;
         }
       }
     },
-    window: { api: { copyScreenshotToClipboard: async (bytes) => calls.push([...bytes]) } },
+    window: { api: { copyScreenshotToClipboard: async (bytes) => {
+      if (copyError) throw copyError;
+      calls.push([...bytes]);
+    } } },
     Uint8Array,
     VS: 'dummy',
     FS: 'dummy',
   };
   vm.runInNewContext(sourceHelpers + '\n' + screenshot, context);
   await context.saveScreenshot();
-  assert(calls.includes('toBlob'), 'Should create blob at full resolution');
+  assert(calls.some(call => Array.isArray(call) && call[0] === 'toBlob'
+    && call[1] === 1920 && call[2] === 1080), 'Should create blob at full resolution');
   assert(calls.some(c => Array.isArray(c) && c.length === 2), 'Should copy bytes to clipboard');
+  assert.equal(lostContexts, 1);
+  assert.equal(canvases[0].width, 0);
+  assert.equal(canvases[0].height, 0);
+  copyError = new Error('clipboard unavailable');
+  await assert.rejects(context.saveScreenshot(), /clipboard unavailable/);
+  assert.equal(lostContexts, 2);
+  copyError = null;
   track.readyState = 'ended';
   await assert.rejects(context.saveScreenshot(), /active capture window/);
   track.readyState = 'live';
@@ -189,8 +208,106 @@ test('screenshot redraws the active filtered projection before encoding it', asy
   assert(calls.some(call => Array.isArray(call) && call[0] === 'texture' && call[1] === image));
 });
 
+test('projection uploads only new frames and reuses same-sized texture storage', () => {
+  const source = fs.readFileSync(require.resolve('../index-1.3.4.html'), 'utf8');
+  const watch = source.match(/function watchVideoFrames\(stream\) \{[\s\S]*?\n\}/)[0];
+  const draw = source.match(/function drawProjection\(\) \{[\s\S]*?\n\}/)[0];
+  const uploads = [];
+  let draws = 0;
+  let now = 0;
+  let callback;
+  const video = { requestVideoFrameCallback: (fn) => { callback = fn; } };
+  const stream = {};
+  video.srcObject = stream;
+  let projectionSource = { element: video, width: 1920, height: 1080 };
+  const gl = {
+    clear() {}, bindTexture() {}, uniform4f() {}, uniform1f() {}, uniform2f() {}, drawArrays() { draws++; },
+    texImage2D: (...args) => uploads.push(['allocate', args.at(-1)]),
+    texSubImage2D: (...args) => uploads.push(['update', args.at(-1)]),
+  };
+  const context = {
+    gl, video, tex: {}, U: {}, performance: { now: () => now },
+    textureSource: null, textureWidth: 0, textureHeight: 0,
+    videoFrameDirty: true, lastVideoFrameTime: 0, projectionDirty: true, projectionHasSource: false,
+    getProjectionSource: () => projectionSource,
+    getSourceCrop: () => ({ x: 0, y: 0, w: 1, h: 1 }),
+    updateProjectionAspectRatio() {}, fitViewport: () => ({ width: 480, height: 270 }),
+    settings: {}, window: { devicePixelRatio: 1 },
+  };
+  vm.runInNewContext(watch + '\n' + draw, context);
+  context.watchVideoFrames(stream);
+  context.drawProjection();
+  for (let i = 0; i < 10; i++) context.drawProjection();
+  assert.deepEqual(uploads.map(item => item[0]), ['allocate']);
+  assert.equal(draws, 1);
+  context.projectionDirty = true;
+  context.drawProjection();
+  assert.equal(draws, 2, 'settings and resize changes redraw without uploading');
+  assert.equal(uploads.length, 1);
+  callback();
+  context.drawProjection();
+  assert.deepEqual(uploads.map(item => item[0]), ['allocate', 'update']);
+  now = 1001;
+  context.drawProjection();
+  assert.equal(uploads.length, 3, 'stalled callbacks fall back to uploading');
+  const image = {};
+  projectionSource = { element: image, width: 1920, height: 1080 };
+  context.drawProjection();
+  context.drawProjection();
+  assert.equal(uploads.length, 4, 'static image is uploaded once');
+  assert.equal(uploads.at(-1)[1], image);
+  projectionSource = { element: image, width: 800, height: 600 };
+  context.drawProjection();
+  assert.equal(uploads.at(-1)[0], 'allocate');
+  projectionSource = null;
+  context.drawProjection();
+  assert.equal(uploads.at(-1)[1], null, 'unused full-size texture storage is released');
+  assert.equal(context.textureSource, null);
+  projectionSource = { element: image, width: 800, height: 600 };
+  context.drawProjection();
+  assert.equal(uploads.at(-1)[1], image, 'source is uploaded again when restored');
+  video.srcObject = {};
+  callback();
+  assert.equal(context.videoFrameDirty, false, 'old stream callbacks are ignored');
+});
+
+test('slider changes are applied immediately and disk writes are coalesced', async () => {
+  const pending = new Map();
+  let nextId = 0;
+  const timers = {
+    setTimeout(fn) { const id = ++nextId; pending.set(id, fn); return id; },
+    clearTimeout(id) { pending.delete(id); },
+  };
+  const { handlers, listeners, writes } = await loadMain(null, timers);
+  listeners['set-settings'](null, { brightness: 20 });
+  listeners['set-settings'](null, { brightness: 30 });
+  assert.equal(handlers['get-settings']().brightness, 30);
+  assert.equal(writes.length, 0);
+  assert.equal(pending.size, 1);
+  const callback = [...pending.values()][0];
+  pending.clear();
+  callback();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].brightness, 30);
+});
+
+test('closing the projection flushes a pending slider setting', async () => {
+  const pending = new Map();
+  let nextId = 0;
+  const timers = {
+    setTimeout(fn) { const id = ++nextId; pending.set(id, fn); return id; },
+    clearTimeout(id) { pending.delete(id); },
+  };
+  const { listeners, writes, windows } = await loadMain(null, timers);
+  listeners['set-settings'](null, { brightness: 40 });
+  windows[0].events.close();
+  assert.equal(writes.length, 1);
+  assert.equal(writes[0].brightness, 40);
+  assert.equal(pending.size, 0);
+});
+
 test('opening an image keeps it as the source, ignores window crop, and releases its URL', async () => {
-  const source = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.4.html'), 'utf8');
   const functions = source.match(/function getProjectionSource\(\) \{[\s\S]*?\n\}\n\nfunction getSourceCrop\(\) \{[\s\S]*?\n\}\n\nasync function openImage\(file\) \{[\s\S]*?\n\}/)[0];
   const images = [];
   const revoked = [];
@@ -304,7 +421,7 @@ test('filter buttons toggle posterize and bound gray-value levels', async () => 
 });
 
 test('gray-value controls reflect posterize visibility and retain level limits', () => {
-  const source = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.4.html'), 'utf8');
   const applySettings = source.match(/function applySettings\(s\) \{[\s\S]*?\n\}(?=\nwindow\.api\.onSettings)/)[0];
   const element = () => ({
     attributes: {},

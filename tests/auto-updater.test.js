@@ -99,7 +99,7 @@ test('the update action opens the official release page and propagates errors', 
 });
 
 test('the update notice opens GitHub, reports errors, and restores the capture prompt when dismissed', async () => {
-  const html = fs.readFileSync(require.resolve('../index.html'), 'utf8');
+  const html = fs.readFileSync(require.resolve('../index-1.3.4.html'), 'utf8');
   const source = html.slice(html.indexOf('// Setup update notification handlers'), html.indexOf('gl.clearColor('));
   const elements = new Map();
   class Element {

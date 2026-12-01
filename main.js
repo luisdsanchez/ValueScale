@@ -39,6 +39,7 @@ const SETTINGS_VERSION = 9;
 let settings = { ...DEFAULTS };
 let windowState = null;
 let windowStateSaveTimer = null;
+let settingsSaveTimer = null;
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
 const iconFile = path.join(__dirname, 'assets', 'valuescale-icon.ico');
@@ -115,7 +116,19 @@ function writeSettings(nextSettings) {
   }));
 }
 function saveSettings() {
+  if (settingsSaveTimer) {
+    clearTimeout(settingsSaveTimer);
+    settingsSaveTimer = null;
+  }
   try { writeSettings(settings); } catch (error) { console.error('Failed to save settings:', error); }
+}
+
+function scheduleSettingsSave() {
+  if (settingsSaveTimer) clearTimeout(settingsSaveTimer);
+  settingsSaveTimer = setTimeout(() => {
+    settingsSaveTimer = null;
+    saveSettings();
+  }, 250);
 }
 
 let win = null;
@@ -347,7 +360,7 @@ function createMain() {
   });
   win.setAspectRatio(aspectRatio);
   pinOnTop(win, false);
-  win.loadFile(path.join(__dirname, 'index.html'));
+  win.loadFile(path.join(__dirname, 'index-1.3.4.html'));
   win.webContents.on('did-finish-load', sendBounds);
   win.on('move', sendBounds);
   win.on('resize', sendBounds);
@@ -654,7 +667,7 @@ app.whenReady().then(() => {
   ipcMain.on('set-settings', (_e, patch) => {
     settings = withExclusiveChecks(settings, patch);
     delete settings.grayscale;
-    saveSettings();
+    scheduleSettingsSave();
     sendSettings();
   });
   ipcMain.on('drag-start', (_e, p) => { drag = { sx: p.x, sy: p.y, b: win.getBounds() }; });
