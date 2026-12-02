@@ -2,7 +2,7 @@
 
 ValueScale checks GitHub Releases on startup and once per hour. If a newer version is available, the notification offers **Open GitHub** and **Later**.
 
-**Open GitHub** opens the latest release page in the default browser. Download the Windows portable executable, close ValueScale, and replace the old executable manually. ValueScale does not download, install, or replace updates automatically.
+**Open GitHub** opens the latest release page in the default browser. Close ValueScale, then download and run the installer to update an installed copy, or download the portable executable and replace the old portable file. ValueScale does not download, install, or replace updates automatically.
 
 ## Implementation
 
@@ -13,4 +13,4 @@ ValueScale checks GitHub Releases on startup and once per hour. If a newer versi
 
 ## Publishing
 
-Keep the versions in `package.json` and `package-lock.json` in sync. Build with `npm run dist:portable`, then create a GitHub release with a matching semantic-version tag and attach the executable before publishing it.
+Keep the versions in `package.json` and `package-lock.json` in sync. Build both downloads with `npm run dist`, then create a GitHub release with a matching semantic-version tag and attach both the `_Installer.exe` and `_Portable.exe` files before publishing it. Keep the application ID unchanged so newer installers upgrade the existing installation.

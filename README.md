@@ -4,16 +4,21 @@ A frameless, always-on-top projection window. It captures a selected application
 window or opens an image and scales it to fit the projection window with optional value, color, and edge checks.
 Window and filter controls appear when hovering over the projection.
 
-## Portable Windows app
+## Windows downloads
 
-Download the portable executable from [GitHub Releases](https://github.com/luisdsanchez/ValueScale/releases).
+Download either version from [GitHub Releases](https://github.com/luisdsanchez/ValueScale/releases):
 
-Build the single-file portable Windows x64 executable on a Windows x64 build machine:
+- **Installer** (`ValueScale_<version>_Installer.exe`): run it to install ValueScale. To update, close ValueScale, then download and run the newer installer; it replaces the previous installed version and keeps your settings.
+- **Portable** (`ValueScale_<version>_Portable.exe`): run it without installing. To update, close ValueScale and replace the old portable executable with the new one.
+
+Both versions have the same features and use the same settings. Installing ValueScale does not remove an existing portable executable. The downloads require Windows 10 or later on x64; they do not support macOS, Linux, Windows ARM, Windows 7, 8, or 8.1. Node.js and npm are not required to run them.
+
+To build both downloads on a Windows x64 build machine:
 
     npm install
-    npm run dist:portable
+    npm run dist
 
-The output is `dist\ValueScale_1.3.4.exe`. Copy that file to a Windows 10 or later x64 computer and run it; Node.js, npm, and a separate app installation are not required on the target computer. The portable `.exe` is Windows-only and is not compatible with macOS, Linux, or Windows ARM devices. Windows 7, 8, and 8.1 are not supported by this Electron version.
+The files are written to `dist\`. To build only one, use `npm run dist:portable` or `npm run dist:installer`.
 
 For development, run `npm start` after installing dependencies.
 

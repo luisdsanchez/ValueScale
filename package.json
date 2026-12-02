@@ -1,11 +1,13 @@
 {
   "name": "valuescale",
-  "version": "1.3.4",
+  "version": "1.3.5",
   "description": "Always-on-top grayscale projection for artists",
   "main": "main.js",
   "scripts": {
     "start": "electron .",
-    "dist:portable": "electron-builder --win portable --x64"
+    "dist": "electron-builder --win --x64",
+    "dist:portable": "electron-builder --win portable --x64",
+    "dist:installer": "electron-builder --win nsis --x64"
   },
   "dependencies": {
     "semver": "^7.6.0"
@@ -17,7 +19,6 @@
   "build": {
     "appId": "com.valuescale.app",
     "productName": "ValueScale",
-    "artifactName": "ValueScale_${version}.${ext}",
     "asar": true,
     "files": [
       "main.js",
@@ -30,8 +31,16 @@
       "package.json"
     ],
     "win": {
-      "target": "portable",
+      "target": ["portable", "nsis"],
       "icon": "assets/valuescale-icon.ico"
+    },
+    "portable": {
+      "artifactName": "ValueScale_${version}_Portable.${ext}"
+    },
+    "nsis": {
+      "artifactName": "ValueScale_${version}_Installer.${ext}",
+      "oneClick": true,
+      "perMachine": false
     }
   },
   "allowScripts": {
