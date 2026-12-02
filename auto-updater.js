@@ -1,6 +1,8 @@
-const { app, ipcMain, shell } = require('electron');
+const { app, ipcMain, shell, Notification, dialog } = require('electron');
 const https = require('https');
 const semver = require('semver');
+const fs = require('fs');
+const path = require('path');
 
 const OWNER = 'luisdsanchez';
 const REPO = 'ValueScale';
@@ -12,6 +14,49 @@ let updateCheckTimer = null;
 let mainWindow = null;
 let updateAvailable = false;
 let updateCheckPromise = null;
+let installedUpdater = null;
+let updateErrorReported = false;
+
+function isInstalledWindowsApp() {
+  return process.platform === 'win32'
+    && app.isPackaged
+    && !process.env.PORTABLE_EXECUTABLE_FILE
+    && fs.existsSync(path.join(path.dirname(process.execPath), 'Uninstall ValueScale.exe'));
+}
+
+function notify(title, body) {
+  if (Notification.isSupported()) {
+    new Notification({ title, body }).show();
+  } else {
+    console.log(`${title}: ${body}`);
+  }
+}
+
+function reportAutomaticUpdateError(error) {
+  if (updateErrorReported) return;
+  updateErrorReported = true;
+  console.error('Automatic update failed:', error);
+  dialog.showErrorBox('ValueScale update failed',
+    'ValueScale could not update. It will retry later; you can also download the installer from GitHub Releases.');
+}
+
+function setupInstalledUpdater() {
+  installedUpdater = require('electron-updater').autoUpdater;
+  installedUpdater.autoDownload = false;
+  installedUpdater.autoInstallOnAppQuit = false;
+  installedUpdater.autoRunAppAfterInstall = true;
+  installedUpdater.disableWebInstaller = true;
+  installedUpdater.on('error', reportAutomaticUpdateError);
+  installedUpdater.on('update-available', ({ version }) => {
+    updateAvailable = true;
+    notify('ValueScale update available',
+      `Downloading version ${version}. ValueScale will close and restart to install it.`);
+  });
+  installedUpdater.on('update-not-available', () => { updateAvailable = false; });
+  installedUpdater.on('update-downloaded', () => {
+    installedUpdater.quitAndInstall(false, true);
+  });
+}
 
 function getLatestReleaseFromGitHub() {
   return new Promise((resolve, reject) => {
@@ -45,6 +90,16 @@ function getLatestReleaseFromGitHub() {
 }
 
 async function performUpdateCheck() {
+  if (installedUpdater) {
+    updateErrorReported = false;
+    try {
+      const result = await installedUpdater.checkForUpdates();
+      if (result && result.isUpdateAvailable) await installedUpdater.downloadUpdate();
+    } catch (error) {
+      reportAutomaticUpdateError(error);
+    }
+    return;
+  }
   try {
     const currentVersion = app.getVersion();
     const latestVersion = await getLatestReleaseFromGitHub();
@@ -71,6 +126,7 @@ function checkForUpdates() {
 
 function startPeriodicCheck(window) {
   mainWindow = window;
+  if (isInstalledWindowsApp()) setupInstalledUpdater();
   checkForUpdates();
   updateCheckTimer = setInterval(checkForUpdates, CHECK_INTERVAL);
 }

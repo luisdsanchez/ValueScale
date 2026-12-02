@@ -1,6 +1,6 @@
 {
   "name": "valuescale",
-  "version": "1.3.6",
+  "version": "1.3.7",
   "description": "Always-on-top grayscale projection for artists",
   "main": "main.js",
   "scripts": {
@@ -10,6 +10,7 @@
     "dist:installer": "electron-builder --win nsis --x64"
   },
   "dependencies": {
+    "electron-updater": "^6.8.11",
     "semver": "^7.6.0"
   },
   "devDependencies": {
@@ -19,6 +20,11 @@
   "build": {
     "appId": "com.valuescale.app",
     "productName": "ValueScale",
+    "publish": {
+      "provider": "github",
+      "owner": "luisdsanchez",
+      "repo": "ValueScale"
+    },
     "asar": true,
     "files": [
       "main.js",

@@ -5,9 +5,36 @@ const fs = require('node:fs');
 const vm = require('node:vm');
 
 function loadUpdater(options = {}) {
-  const state = { events: [], requests: [], handlers: {}, opened: [], errors: [], deferred: null };
+  const state = {
+    events: [], requests: [], handlers: {}, opened: [], errors: [], notifications: [], dialogs: [],
+    deferred: null, finishDownload: null, checks: 0, downloads: 0, installs: [],
+  };
+  const automaticUpdater = new EventEmitter();
+  automaticUpdater.checkForUpdates = async () => {
+    state.checks += 1;
+    if (options.checkError) {
+      automaticUpdater.emit('error', options.checkError);
+      throw options.checkError;
+    }
+    if (options.automaticAvailable !== false) {
+      automaticUpdater.emit('update-available', { version: '1.2.9' });
+      return { isUpdateAvailable: true };
+    }
+    automaticUpdater.emit('update-not-available');
+    return { isUpdateAvailable: false };
+  };
+  automaticUpdater.downloadUpdate = async () => {
+    state.downloads += 1;
+    if (options.downloadError) {
+      automaticUpdater.emit('error', options.downloadError);
+      throw options.downloadError;
+    }
+    if (options.deferDownload) await new Promise((resolve) => { state.finishDownload = resolve; });
+    automaticUpdater.emit('update-downloaded');
+  };
+  automaticUpdater.quitAndInstall = (...args) => { state.installs.push(args); };
   const electron = {
-    app: { getVersion: () => options.currentVersion || '1.2.8' },
+    app: { getVersion: () => options.currentVersion || '1.2.8', isPackaged: Boolean(options.packaged) },
     ipcMain: { handle: (name, handler) => { state.handlers[name] = handler; } },
     shell: {
       openExternal: async (url) => {
@@ -15,6 +42,12 @@ function loadUpdater(options = {}) {
         if (options.openError) throw options.openError;
       },
     },
+    Notification: class {
+      constructor(content) { this.content = content; }
+      show() { state.notifications.push(this.content); }
+      static isSupported() { return true; }
+    },
+    dialog: { showErrorBox: (...args) => { state.dialogs.push(args); } },
   };
   const https = {
     get(url, _options, callback) {
@@ -42,16 +75,86 @@ function loadUpdater(options = {}) {
     require: (name) => {
       if (name === 'electron') return electron;
       if (name === 'https') return https;
+      if (name === 'electron-updater') return { autoUpdater: automaticUpdater };
+      if (name === 'fs') return { existsSync: () => Boolean(options.installed) };
       return require(name);
     },
     module,
     console: { log() {}, error: (...args) => state.errors.push(args) },
+    process: {
+      platform: options.platform || 'win32',
+      execPath: 'C:\\ValueScale\\ValueScale.exe',
+      env: options.portable ? { PORTABLE_EXECUTABLE_FILE: 'ValueScale.exe' } : {},
+    },
     setInterval: () => 1,
     clearInterval() {},
   });
   module.exports.setupIpcHandlers();
-  return { updater: module.exports, state };
+  return { updater: module.exports, state, automaticUpdater };
 }
+
+test('installed updates download once and install immediately after download', async () => {
+  const { updater, state, automaticUpdater } = loadUpdater({
+    packaged: true, installed: true, deferDownload: true,
+  });
+  updater.startPeriodicCheck({ isDestroyed: () => false });
+  const check = updater.checkForUpdates();
+  await new Promise(setImmediate);
+  assert.equal(state.checks, 1);
+  assert.equal(state.downloads, 1);
+  assert.equal(state.installs.length, 0);
+  assert.match(state.notifications[0].body, /close and restart/);
+  assert.equal(automaticUpdater.autoDownload, false);
+  state.finishDownload();
+  await check;
+  assert.deepEqual(state.installs, [[false, true]]);
+});
+
+test('installed copies do not download when already current', async () => {
+  const { updater, state } = loadUpdater({ packaged: true, installed: true, automaticAvailable: false });
+  updater.startPeriodicCheck({ isDestroyed: () => false });
+  await updater.checkForUpdates();
+  assert.equal(state.downloads, 0);
+  assert.equal(state.installs.length, 0);
+});
+
+test('failed automatic downloads are reported once and never installed', async () => {
+  const { updater, state } = loadUpdater({
+    packaged: true, installed: true, downloadError: new Error('download failed'),
+  });
+  updater.startPeriodicCheck({ isDestroyed: () => false });
+  await updater.checkForUpdates();
+  assert.equal(state.installs.length, 0);
+  assert.equal(state.dialogs.length, 1);
+  assert.match(state.dialogs[0][1], /retry later/);
+  assert.match(state.errors[0][1].message, /download failed/);
+});
+
+test('failed update checks are reported and can be retried', async () => {
+  const { updater, state } = loadUpdater({
+    packaged: true, installed: true, checkError: new Error('network unavailable'),
+  });
+  updater.startPeriodicCheck({ isDestroyed: () => false });
+  await updater.checkForUpdates();
+  assert.equal(state.dialogs.length, 1);
+  await updater.checkForUpdates();
+  assert.equal(state.checks, 2);
+  assert.equal(state.dialogs.length, 2);
+  assert.equal(state.installs.length, 0);
+});
+
+test('portable builds keep manual updates even when an uninstaller is present', async () => {
+  const { updater, state } = loadUpdater({ packaged: true, installed: true, portable: true });
+  updater.startPeriodicCheck({
+    isDestroyed: () => false,
+    webContents: { send: (...args) => { state.events.push(args); } },
+  });
+  await updater.checkForUpdates();
+  assert.equal(state.requests.length, 1);
+  assert.equal(state.checks, 0);
+  assert.equal(state.downloads, 0);
+  assert.equal(state.events[0][0], 'update-available');
+});
 
 test('new releases notify immediately without downloading the executable', async () => {
   const { updater, state } = loadUpdater({ deferred: true });

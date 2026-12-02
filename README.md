@@ -8,10 +8,10 @@ Window and filter controls appear when hovering over the projection.
 
 Download either version from [GitHub Releases](https://github.com/luisdsanchez/ValueScale/releases):
 
-- **Installer** (`ValueScale_<version>_Installer.exe`): run it to install ValueScale. To update, close ValueScale, then download and run the newer installer; it replaces the previous installed version and keeps your settings.
+- **Installer** (`ValueScale_<version>_Installer.exe`): run it to install ValueScale. Once version 1.3.7 or later is installed, updates download automatically; ValueScale closes, installs the update, and restarts. Settings are retained. Earlier versions must be updated manually to enable this feature.
 - **Portable** (`ValueScale_<version>_Portable.exe`): run it without installing. To update, close ValueScale and replace the old portable executable with the new one.
 
-Both versions have the same features and use the same settings. Installing ValueScale does not remove an existing portable executable. The downloads require Windows 10 or later on x64; they do not support macOS, Linux, Windows ARM, Windows 7, 8, or 8.1. Node.js and npm are not required to run them.
+Both versions have the same projection and filter features and use the same settings. Installing ValueScale does not remove an existing portable executable. The downloads require Windows 10 or later on x64; they do not support macOS, Linux, Windows ARM, Windows 7, 8, or 8.1. Node.js and npm are not required to run them.
 
 To build both downloads on a Windows x64 build machine:
 
