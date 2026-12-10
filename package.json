@@ -7,7 +7,8 @@
     "start": "electron .",
     "dist": "electron-builder --win --x64",
     "dist:portable": "electron-builder --win portable --x64",
-    "dist:installer": "electron-builder --win nsis --x64"
+    "dist:installer": "electron-builder --win nsis --x64",
+    "dist:mac": "electron-builder --mac dmg --publish never"
   },
   "dependencies": {
     "electron-updater": "^6.8.11",
@@ -37,7 +38,10 @@
       "package.json"
     ],
     "win": {
-      "target": ["portable", "nsis"],
+      "target": [
+        "portable",
+        "nsis"
+      ],
       "icon": "assets/valuescale-icon.ico"
     },
     "portable": {
@@ -49,6 +53,11 @@
       "uninstallerIcon": "assets/valuescale-icon.ico",
       "oneClick": true,
       "perMachine": false
+    },
+    "mac": {
+      "category": "public.app-category.graphics-design",
+      "icon": "assets/mac-icon.png",
+      "artifactName": "ValueScale-${version}-${arch}.${ext}"
     }
   },
   "allowScripts": {
