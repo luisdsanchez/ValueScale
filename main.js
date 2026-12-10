@@ -42,7 +42,7 @@ let windowStateSaveTimer = null;
 let settingsSaveTimer = null;
 
 const settingsFile = () => path.join(app.getPath('userData'), 'settings.json');
-const iconFile = path.join(__dirname, 'assets', 'valuescale-icon.ico');
+const iconFile = path.join(__dirname, 'assets', process.platform === 'darwin' ? 'mac-icon.png' : 'valuescale-icon.ico');
 function validateWindowState(value) {
   const bounds = value && value.bounds;
   if (!bounds || ![bounds.x, bounds.y, bounds.width, bounds.height].every(Number.isFinite)
@@ -207,6 +207,27 @@ function getNativeWindowBounds(sourceId) {
   if (!match) return Promise.reject(new Error('Could not identify the selected application window.'));
 
   const handle = Number(match[1]);
+  if (process.platform === 'darwin') {
+    // Quartz and Electron both use logical points relative to the main display.
+    const query = `ObjC.import('CoreGraphics');
+      const rows = ObjC.deepUnwrap($.CGWindowListCopyWindowInfo(8, ${handle}));
+      if (!rows || !rows.length) throw Error('Selected window is unavailable');
+      JSON.stringify(rows[0].kCGWindowBounds);`;
+    return new Promise((resolve, reject) => {
+      execFile('/usr/bin/osascript', ['-l', 'JavaScript', '-e', query], (error, stdout) => {
+        if (error) return reject(error);
+        try {
+          const { X: x, Y: y, Width: width, Height: height } = JSON.parse(stdout);
+          if (![x, y, width, height].every(Number.isFinite) || width <= 0 || height <= 0) {
+            throw Error('Could not measure the selected window.');
+          }
+          resolve({ x, y, width, height });
+        } catch (parseError) {
+          reject(parseError);
+        }
+      });
+    });
+  }
   const script = `
 $source = @'
 using System;
@@ -597,14 +618,14 @@ app.whenReady().then(() => {
 
     const display = screen.getDisplayMatching(win.getBounds());
     cropSelectionBounds = null;
-    if (process.platform === 'win32') {
+    if (process.platform === 'win32' || process.platform === 'darwin') {
       const sources = await getWindowSources();
       const source = sources.find((item) => item.id === captureWindowId)
         || sources.find((item) => item.name === settings.captureWindowName);
       if (!source) throw new Error('The selected application window is no longer available.');
       captureWindowId = source.id;
       const nativeBounds = await getNativeWindowBounds(source.id);
-      const bounds = screen.screenToDipRect(null, nativeBounds);
+      const bounds = process.platform === 'darwin' ? nativeBounds : screen.screenToDipRect(null, nativeBounds);
       const targetDisplay = screen.getDisplayMatching(bounds);
       cropSelectionBounds = {
         ...bounds,
@@ -630,7 +651,7 @@ app.whenReady().then(() => {
       resizable: false,
       skipTaskbar: true,
       hasShadow: false,
-      fullscreen: true,
+      fullscreen: process.platform !== 'darwin',
       webPreferences: {
         preload: path.join(__dirname, 'preload.js'),
         contextIsolation: true,
