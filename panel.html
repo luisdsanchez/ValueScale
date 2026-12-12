@@ -131,9 +131,9 @@
   <label class="toggle"><input id="edge-detection" type="checkbox"> Show edge view</label>
   <div class="row">
     <div class="label"><span>Sensitivity</span><span class="slider-value"><b id="edge-sensitivity-value"></b><button class="slider-reset" type="button" data-edge-setting="edgeSensitivity" aria-label="Reset edge sensitivity" title="Reset edge sensitivity">↻</button></span></div>
-    <div class="slider"><input id="edge-sensitivity" type="range" min="1" max="100" step="1" aria-label="Edge sensitivity"><span class="slider-tick-track"><span class="slider-tick" style="--default-position: 54.5%"></span></span></div>
+    <div class="slider"><input id="edge-sensitivity" type="range" min="1" max="100" step="1" aria-label="Edge sensitivity"><span class="slider-tick-track"><span class="slider-tick" style="--default-position: 34.3%"></span></span></div>
   </div>
-  <p class="note">Higher sensitivity reveals subtler edges. Edge view displays orange contours on gray.</p>
+  <p class="note">The hardest edges are bright orange lines. Softer edges gradually return to normal orange and widen into fading halftone dots. Higher sensitivity includes fainter edges.</p>
   <div id="edge-error" class="error" role="alert" hidden></div>
   </section>
   <section class="section" aria-labelledby="warm-cool-heading">
@@ -392,9 +392,9 @@ warmCool.addEventListener('change', async () => {
   }
 });
 document.querySelector('[data-edge-setting="edgeSensitivity"]').addEventListener('click', () => {
-  edgeSensitivity.value = 55;
-  edgeSensitivityValue.textContent = '55%';
-  updateEdgeSettings({ edgeSensitivity: 55 });
+  edgeSensitivity.value = 35;
+  edgeSensitivityValue.textContent = '35%';
+  updateEdgeSettings({ edgeSensitivity: 35 });
 });
 edgeSensitivity.addEventListener('input', () => {
   edgeSensitivityValue.textContent = `${edgeSensitivity.value}%`;

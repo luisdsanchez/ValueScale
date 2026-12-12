@@ -9,7 +9,7 @@ const PANEL_WIDTH = 320;
 const PANEL_COLLAPSED_HEIGHT = 450;
 const PANEL_EXPANDED_HEIGHT = 450;
 const FILTER_DEFAULTS = { levels: 6, brightness: 10, contrast: 1.43, posterize: true };
-const CHECKS = ['edgeDetection', 'warmCool', 'saturationWarnings', 'valueWarnings', 'posterize'];
+const CHECKS = ['edgeDetection', 'warmCool', 'saturationWarnings', 'valueWarnings', 'thresholdCheck', 'posterize'];
 function withExclusiveChecks(current, patch) {
   const next = { ...current, ...patch };
   const selected = CHECKS.find((key) => patch[key] === true);
@@ -28,8 +28,10 @@ const DEFAULTS = {
   valueWarnings: false,
   darkThreshold: 2,
   lightThreshold: 97,
+  thresholdCheck: false,
+  thresholdLevel: 128,
   edgeDetection: false,
-  edgeSensitivity: 55,
+  edgeSensitivity: 35,
   warmCool: false,
   saturationWarnings: false,
   saturationThreshold: 85,
@@ -360,7 +362,7 @@ function createMain() {
   });
   win.setAspectRatio(aspectRatio);
   pinOnTop(win, false);
-  win.loadFile(path.join(__dirname, 'index-1.3.4.html'));
+  win.loadFile(path.join(__dirname, 'index-1.3.8.html'));
   win.webContents.on('did-finish-load', sendBounds);
   win.on('move', sendBounds);
   win.on('resize', sendBounds);
@@ -462,6 +464,10 @@ app.whenReady().then(() => {
     const value = patch[key];
     if (key === 'valueWarnings' || key === 'saturationWarnings') {
       if (typeof value !== 'boolean') throw new Error('Warning visibility must be a boolean.');
+    } else if (key === 'thresholdLevel') {
+      if (!Number.isInteger(value) || value < 0 || value > 255) {
+        throw new Error('Threshold level is out of range.');
+      }
     } else if (key === 'darkThreshold' || key === 'lightThreshold'
       || key === 'saturationThreshold' || key === 'saturationBrightnessThreshold') {
       const min = key === 'lightThreshold' ? 51 : key === 'darkThreshold' ? 1 : 0;
@@ -514,6 +520,7 @@ app.whenReady().then(() => {
       saturationWarnings: () => ({ saturationWarnings: !settings.saturationWarnings }),
       edgeDetection: () => ({ edgeDetection: !settings.edgeDetection }),
       warmCool: () => ({ warmCool: !settings.warmCool }),
+      thresholdCheck: () => ({ thresholdCheck: !settings.thresholdCheck }),
       fewer: () => ({ levels: Math.max(2, settings.levels - 1) }),
       more: () => ({ levels: Math.min(10, settings.levels + 1) }),
     }[action];

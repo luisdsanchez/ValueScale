@@ -115,7 +115,7 @@ test('screenshots save the PNG selected by the projection and respect cancellati
 });
 
 test('screenshot redraws the active filtered projection before encoding it', async () => {
-  const source = fs.readFileSync(require.resolve('../index-1.3.4.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.8.html'), 'utf8');
   const screenshot = source.match(/async function saveScreenshot\(\) \{[\s\S]*?\n\}/)[0];
   const sourceHelpers = source.match(/function getProjectionSource\(\) \{[\s\S]*?\n\}\n\nfunction getSourceCrop\(\) \{[\s\S]*?\n\}/)[0];
   const calls = [];
@@ -142,10 +142,10 @@ test('screenshot redraws the active filtered projection before encoding it', asy
     bindTexture: () => {},
     texParameteri: () => {},
     texImage2D: (...args) => calls.push(['texture', args[5]]),
-    getUniformLocation: () => ({}),
+    getUniformLocation: (_program, name) => name,
     uniform1i: () => {},
     uniform4f: () => {},
-    uniform1f: () => {},
+    uniform1f: (name, value) => calls.push(['uniform', name, value]),
     uniform2f: () => {},
     viewport: () => {},
     clearColor: () => {},
@@ -160,7 +160,7 @@ test('screenshot redraws the active filtered projection before encoding it', asy
     settings: { crop: { x: 0, y: 0, w: 1, h: 1 }, posterize: false, brightness: 0, contrast: 1, 
       valueWarnings: false, darkThreshold: 2, lightThreshold: 97, saturationWarnings: false,
       saturationThreshold: 85, saturationBrightnessThreshold: 10, edgeDetection: false,
-      edgeSensitivity: 55, warmCool: false, levels: 6 },
+      edgeSensitivity: 55, warmCool: false, thresholdCheck: true, thresholdLevel: 192, levels: 6 },
     document: {
       createElement: (tag) => {
         if (tag === 'canvas') {
@@ -185,8 +185,13 @@ test('screenshot redraws the active filtered projection before encoding it', asy
     VS: 'dummy',
     FS: 'dummy',
   };
-  vm.runInNewContext(sourceHelpers + '\n' + screenshot, context);
+  const viewHelpers = source.match(/function fitSize\(source\) \{[\s\S]*?(?=function updateImageControls)/)[0];
+  context.canvas = { width: 640, height: 480 };
+  context.imageView = { zoom: 1, x: 0.5, y: 0.5, flipX: false, flipY: false };
+  vm.runInNewContext([sourceHelpers, viewHelpers, screenshot].join('\n'), context);
   await context.saveScreenshot();
+  assert(calls.some(call => call[0] === 'uniform' && call[1] === 'thresholdCheck' && call[2] === 1));
+  assert(calls.some(call => call[0] === 'uniform' && call[1] === 'thresholdLevel' && call[2] === 192));
   assert(calls.some(call => Array.isArray(call) && call[0] === 'toBlob'
     && call[1] === 1920 && call[2] === 1080), 'Should create blob at full resolution');
   assert(calls.some(c => Array.isArray(c) && c.length === 2), 'Should copy bytes to clipboard');
@@ -206,10 +211,79 @@ test('screenshot redraws the active filtered projection before encoding it', asy
   context.loadedImage = image;
   await context.saveScreenshot();
   assert(calls.some(call => Array.isArray(call) && call[0] === 'texture' && call[1] === image));
+  assert.deepEqual(calls.filter(call => call[0] === 'toBlob').at(-1), ['toBlob', 640, 480]);
+  context.imageView.zoom = 2;
+  await context.saveScreenshot();
+  assert.deepEqual(calls.filter(call => call[0] === 'toBlob').at(-1), ['toBlob', 320, 240],
+    'a zoomed image is copied as shown, at its own resolution');
+});
+
+test('image view zooms around the pointer, pans within the image, and follows flips', () => {
+  const source = fs.readFileSync(require.resolve('../index-1.3.8.html'), 'utf8');
+  const helpers = source.match(/function fitSize\(source\) \{[\s\S]*?(?=function updateProjectionAspectRatio)/)[0];
+  const element = () => ({ setAttribute() {}, classList: { toggle() {} } });
+  const image = { width: 800, height: 400 };
+  const context = {
+    MAX_ZOOM: 16, loadedImage: {}, panTool: false, projectionDirty: false,
+    imageView: null,
+    canvas: { width: 800, height: 800, ...element() },
+    gl: { viewport() {} },
+    getSourceCrop: () => ({ x: 0, y: 0, w: 1, h: 1 }),
+    getProjectionSource: () => image,
+  };
+  for (const name of ['imageControls', 'zoomLevel', 'zoomInButton', 'zoomOutButton', 'panToggle',
+    'flipHorizontalButton', 'flipVerticalButton', 'resetViewButton']) context[name] = element();
+  vm.runInNewContext(helpers, context);
+  const near = (a, b) => assert(Math.abs(a - b) < 1e-9, `${a} is not ${b}`);
+
+  context.resetImageView();
+  assert.equal(context.imageControls.hidden, false);
+  assert.equal(context.zoomOutButton.disabled, true);
+  assert.equal(context.resetViewButton.disabled, true);
+  context.panImage(100, 100);
+  assert.deepEqual([context.imageView.x, context.imageView.y], [0.5, 0.5], 'a fitted image cannot be moved');
+
+  context.zoomImage(2);
+  assert.deepEqual({ ...context.fitViewport(image) }, { x: 0, y: 0, width: 800, height: 800 },
+    'a zoomed image fills the empty space around it');
+  near(context.getViewCrop(image).w, 0.5);
+  near(context.getViewCrop(image).h, 1);
+  assert.equal(context.zoomLevel.textContent, '200%');
+
+  for (const flipX of [false, true]) {
+    for (const flipY of [false, true]) {
+      context.resetImageView();
+      Object.assign(context.imageView, { flipX, flipY });
+      context.zoomImage(4);
+      const before = context.imagePointAt(image, 500, 300);
+      context.zoomImage(1.5, 500, 300);
+      let after = context.imagePointAt(image, 500, 300);
+      near(after.x, before.x);
+      near(after.y, before.y);
+      context.panImage(20, -10);
+      after = context.imagePointAt(image, 520, 290);
+      near(after.x, before.x);
+      near(after.y, before.y);
+    }
+  }
+
+  context.panImage(1e6, 1e6);
+  const crop = context.getViewCrop(image);
+  near(crop.x + crop.w, 1);
+  near(crop.y + crop.h, 1);
+  context.zoomImage(1000);
+  assert.equal(context.imageView.zoom, 16);
+  assert.equal(context.zoomInButton.disabled, true);
+  context.zoomImage(0.0001);
+  assert.equal(context.imageView.zoom, 1);
+  near(context.getViewCrop(image).x, 0);
+  context.loadedImage = null;
+  context.updateImageControls();
+  assert.equal(context.imageControls.hidden, true);
 });
 
 test('projection uploads only new frames and reuses same-sized texture storage', () => {
-  const source = fs.readFileSync(require.resolve('../index-1.3.4.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.8.html'), 'utf8');
   const watch = source.match(/function watchVideoFrames\(stream\) \{[\s\S]*?\n\}/)[0];
   const draw = source.match(/function drawProjection\(\) \{[\s\S]*?\n\}/)[0];
   const uploads = [];
@@ -231,6 +305,7 @@ test('projection uploads only new frames and reuses same-sized texture storage',
     videoFrameDirty: true, lastVideoFrameTime: 0, projectionDirty: true, projectionHasSource: false,
     getProjectionSource: () => projectionSource,
     getSourceCrop: () => ({ x: 0, y: 0, w: 1, h: 1 }),
+    getViewCrop: () => ({ x: 0, y: 0, w: 1, h: 1 }), cropUniform: () => [0, 0, 1, 1],
     updateProjectionAspectRatio() {}, fitViewport: () => ({ width: 480, height: 270 }),
     settings: {}, window: { devicePixelRatio: 1 },
   };
@@ -307,7 +382,7 @@ test('closing the projection flushes a pending slider setting', async () => {
 });
 
 test('opening an image keeps it as the source, ignores window crop, and releases its URL', async () => {
-  const source = fs.readFileSync(require.resolve('../index-1.3.4.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.8.html'), 'utf8');
   const functions = source.match(/function getProjectionSource\(\) \{[\s\S]*?\n\}\n\nfunction getSourceCrop\(\) \{[\s\S]*?\n\}\n\nasync function openImage\(file\) \{[\s\S]*?\n\}/)[0];
   const images = [];
   const revoked = [];
@@ -319,6 +394,7 @@ test('opening an image keeps it as the source, ignores window crop, and releases
     settings: { crop: { x: 0.2, y: 0.2, w: 0.5, h: 0.5 } },
     video: { srcObject: { getTracks: () => [{ stop: () => stopped++ }] } },
     discardImageButton: { hidden: true },
+    resetImageView() {},
     windowSelectionPrompt: { hidden: false },
     captureError: { hidden: false },
     gl: { MAX_TEXTURE_SIZE: 1, getParameter: () => 4096 },
@@ -421,7 +497,7 @@ test('filter buttons toggle posterize and bound gray-value levels', async () => 
 });
 
 test('gray-value controls reflect posterize visibility and retain level limits', () => {
-  const source = fs.readFileSync(require.resolve('../index-1.3.4.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.8.html'), 'utf8');
   const applySettings = source.match(/function applySettings\(s\) \{[\s\S]*?\n\}(?=\nwindow\.api\.onSettings)/)[0];
   const element = () => ({
     attributes: {},
@@ -432,7 +508,8 @@ test('gray-value controls reflect posterize visibility and retain level limits',
   const context = { settings: { showQuickFilterButtons: true } };
   for (const name of ['quickAccess', 'quickFilterControls', 'quickAccessToggle', 'posterizeToggle',
     'valueWarningsToggle', 'saturationWarningsToggle', 'edgeDetectionToggle', 'warmCoolToggle',
-    'saturationLegend', 'warmCoolLegend', 'valueCount', 'fewerValues', 'moreValues']) {
+    'saturationLegend', 'warmCoolLegend', 'thresholdToggle', 'thresholdLegend', 'thresholdSlider',
+    'valueCount', 'fewerValues', 'moreValues']) {
     context[name] = element();
   }
   vm.runInNewContext(applySettings, context);
@@ -453,12 +530,18 @@ test('gray-value controls reflect posterize visibility and retain level limits',
   context.applySettings({ ...settings, posterize: true, levels: 10 });
   assert.equal(context.fewerValues.disabled, false);
   assert.equal(context.moreValues.disabled, true);
+  context.applySettings({ ...settings, thresholdCheck: true, thresholdLevel: 42 });
+  assert.equal(context.thresholdToggle.attributes['aria-pressed'], 'true');
+  assert.equal(context.thresholdLegend.hidden, false);
+  assert.equal(context.thresholdSlider.value, 42);
+  context.applySettings({ ...settings, thresholdCheck: false, thresholdLevel: 42 });
+  assert.equal(context.thresholdLegend.hidden, true);
 });
 
 test('edge view defaults off and persists with its sensitivity', async () => {
   const { handlers, writes } = await loadMain({ version: 6, brightness: 25, contrast: 2 });
   assert.equal(handlers['get-settings']().edgeDetection, false);
-  assert.equal(handlers['get-settings']().edgeSensitivity, 55);
+  assert.equal(handlers['get-settings']().edgeSensitivity, 35);
   handlers['adjust-filter'](null, 'edgeDetection');
   handlers['set-edge-settings'](null, { edgeSensitivity: 72 });
   const reopened = await loadMain(writes.at(-1));
@@ -489,7 +572,7 @@ test('warm/cool map replaces other checks and failed writes leave them unchanged
 
 test('all checks replace one another and toggling the active check turns all checks off', async () => {
   const { handlers, writes } = await loadMain();
-  const checks = ['posterize', 'edgeDetection', 'valueWarnings', 'saturationWarnings', 'warmCool'];
+  const checks = ['posterize', 'edgeDetection', 'valueWarnings', 'saturationWarnings', 'warmCool', 'thresholdCheck'];
   handlers['adjust-filter'](null, 'posterize');
   for (const first of checks) {
     for (const second of checks) {
@@ -503,6 +586,25 @@ test('all checks replace one another and toggling the active check turns all che
   }
   const reopened = await loadMain(writes.at(-1));
   for (const key of checks) assert.equal(reopened.handlers['get-settings']()[key], false);
+});
+
+test('threshold level is validated, retained, and does not change the selected check', async () => {
+  const { handlers, writes, failWrites } = await loadMain();
+  const update = handlers['set-warning-settings'];
+  assert.equal(handlers['get-settings']().thresholdLevel, 128);
+  handlers['adjust-filter'](null, 'thresholdCheck');
+  for (const value of [-1, 256, 1.5, '128']) {
+    assert.throws(() => update(null, { thresholdLevel: value }), /out of range/);
+  }
+  update(null, { thresholdLevel: 0 });
+  update(null, { thresholdLevel: 255 });
+  assert.equal(handlers['get-settings']().thresholdCheck, true);
+  failWrites(new Error('disk full'));
+  assert.throws(() => update(null, { thresholdLevel: 100 }), /disk full/);
+  assert.equal(handlers['get-settings']().thresholdLevel, 255);
+  const reopened = await loadMain(writes.at(-1));
+  assert.equal(reopened.handlers['get-settings']().thresholdLevel, 255);
+  assert.equal(reopened.handlers['get-settings']().thresholdCheck, true);
 });
 
 test('panel check updates are exclusive without changing thresholds or disabling another check when set false', async () => {
