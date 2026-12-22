@@ -39,12 +39,27 @@
     pointer-events: none;
     white-space: nowrap;
   }
+  #hint {
+    position: fixed;
+    top: 16px;
+    left: 50%;
+    z-index: 1;
+    padding: 8px 12px;
+    border-radius: 5px;
+    background: rgba(30, 30, 30, 0.94);
+    color: var(--white);
+    font: 13px "Segoe UI", sans-serif;
+    transform: translateX(-50%);
+    pointer-events: none;
+    white-space: nowrap;
+  }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <video id="source" muted autoplay hidden></video>
 <canvas id="overlay"></canvas>
+<div id="hint">Drag over the window to choose the capture area · Esc to cancel</div>
 <div id="error" hidden></div>
 <script>
 const video = document.getElementById('source');
@@ -108,6 +123,13 @@ function drawOverlay() {
   context.clearRect(0, 0, innerWidth, innerHeight);
   context.fillStyle = 'rgba(0, 0, 0, 0.55)';
   context.fillRect(0, 0, innerWidth, innerHeight);
+  // The window that can be selected stays lighter than the rest of the screen.
+  const region = getVisibleSelectionRegion();
+  if (region && region.right > region.left && region.bottom > region.top) {
+    context.clearRect(region.left, region.top, region.right - region.left, region.bottom - region.top);
+    context.fillStyle = 'rgba(0, 0, 0, 0.2)';
+    context.fillRect(region.left, region.top, region.right - region.left, region.bottom - region.top);
+  }
   if (!selectionStart) return;
 
   const left = Math.min(selectionStart.x, selectionStart.currentX);

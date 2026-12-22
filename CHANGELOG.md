@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.3.9 (2026-12-22)
+
+### New
+
+- **Grayscale check.** Shows the image in plain grayscale, without posterization, brightness or contrast.
+- **Compare with the original.** Hold Space to see the original colors; let go to return to the active check.
+- **Keyboard shortcuts.** 1–7 toggle the checks in column order, 0 turns the active check off, + and − change the gray values, Ctrl+O opens an image and Ctrl+C copies a screenshot.
+- **Drop or paste images.** Drop an image file onto the window, or paste one with Ctrl+V.
+- **Saturation warnings and threshold check in Settings**, with the saturation brightness limit and the threshold level.
+
+### Improved
+
+- **Hover controls fade after two seconds without mouse movement**, so they no longer cover the artwork.
+- **A short label names the view** whenever the check changes.
+- **The gray-value controls appear under Posterize only while it is on.** The column is grouped with a divider, and the threshold check has a clearer icon.
+- **Settings follow the order of the hover controls.** Gray values, brightness and contrast are dimmed while Posterize is off.
+- **Discarding an image returns to the captured window** instead of the source selection.
+- **Select capture area** shows instructions, and the window you can select is no longer dimmed.
+- **Choose a window to capture** goes straight to the window list.
+- The screenshot confirmation is no longer shown in the error color, and messages clear themselves.
+
+### Fixed
+
+- Dropping a file onto a window no longer replaces the app with that file.
+
 ## 1.3.8 (2026-12-12)
 
 ### New

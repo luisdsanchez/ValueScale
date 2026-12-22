@@ -115,7 +115,7 @@ test('screenshots save the PNG selected by the projection and respect cancellati
 });
 
 test('screenshot redraws the active filtered projection before encoding it', async () => {
-  const source = fs.readFileSync(require.resolve('../index-1.3.8.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.9.html'), 'utf8');
   const screenshot = source.match(/async function saveScreenshot\(\) \{[\s\S]*?\n\}/)[0];
   const sourceHelpers = source.match(/function getProjectionSource\(\) \{[\s\S]*?\n\}\n\nfunction getSourceCrop\(\) \{[\s\S]*?\n\}/)[0];
   const calls = [];
@@ -219,7 +219,7 @@ test('screenshot redraws the active filtered projection before encoding it', asy
 });
 
 test('image view zooms around the pointer, pans within the image, and follows flips', () => {
-  const source = fs.readFileSync(require.resolve('../index-1.3.8.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.9.html'), 'utf8');
   const helpers = source.match(/function fitSize\(source\) \{[\s\S]*?(?=function updateProjectionAspectRatio)/)[0];
   const element = () => ({ setAttribute() {}, classList: { toggle() {} } });
   const image = { width: 800, height: 400 };
@@ -283,7 +283,7 @@ test('image view zooms around the pointer, pans within the image, and follows fl
 });
 
 test('projection uploads only new frames and reuses same-sized texture storage', () => {
-  const source = fs.readFileSync(require.resolve('../index-1.3.8.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.9.html'), 'utf8');
   const watch = source.match(/function watchVideoFrames\(stream\) \{[\s\S]*?\n\}/)[0];
   const draw = source.match(/function drawProjection\(\) \{[\s\S]*?\n\}/)[0];
   const uploads = [];
@@ -302,7 +302,7 @@ test('projection uploads only new frames and reuses same-sized texture storage',
   const context = {
     gl, video, tex: {}, U: {}, performance: { now: () => now },
     textureSource: null, textureWidth: 0, textureHeight: 0,
-    videoFrameDirty: true, lastVideoFrameTime: 0, projectionDirty: true, projectionHasSource: false,
+    videoFrameDirty: true, lastVideoFrameTime: 0, projectionDirty: true, projectionHasSource: false, comparing: false,
     getProjectionSource: () => projectionSource,
     getSourceCrop: () => ({ x: 0, y: 0, w: 1, h: 1 }),
     getViewCrop: () => ({ x: 0, y: 0, w: 1, h: 1 }), cropUniform: () => [0, 0, 1, 1],
@@ -382,7 +382,7 @@ test('closing the projection flushes a pending slider setting', async () => {
 });
 
 test('opening an image keeps it as the source, ignores window crop, and releases its URL', async () => {
-  const source = fs.readFileSync(require.resolve('../index-1.3.8.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.9.html'), 'utf8');
   const functions = source.match(/function getProjectionSource\(\) \{[\s\S]*?\n\}\n\nfunction getSourceCrop\(\) \{[\s\S]*?\n\}\n\nasync function openImage\(file\) \{[\s\S]*?\n\}/)[0];
   const images = [];
   const revoked = [];
@@ -436,19 +436,19 @@ test('opening an image keeps it as the source, ignores window crop, and releases
   assert.equal(revoked.length, 4);
 });
 
-test('settings panel centers initially, preserves its position on resize, and stays onscreen', async () => {
+test('settings panel centers initially, preserves its position when reopened, and stays onscreen', async () => {
   const { listeners, windows } = await loadMain();
   windows[0].setBounds({ x: 500, y: 300, width: 640, height: 360 });
   listeners['open-panel'](null, false);
   const panel = windows[1];
   assert.equal(panel.getBounds().x, 660);
   assert.equal(panel.getBounds().y, 255);
-  listeners['resize-panel'](null, true);
+  listeners['open-panel'](null, false);
   assert.equal(panel.getBounds().x, 660);
   assert.equal(panel.getBounds().y, 255);
   assert.equal(panel.getBounds().height, 450);
   panel.setBounds({ x: 1850, y: 1000, width: 320, height: 1080 });
-  listeners['resize-panel'](null, false);
+  listeners['open-panel'](null, false);
   assert.equal(panel.getBounds().x, 1600);
   assert.equal(panel.getBounds().y, 630);
   windows[0].setBounds({ x: 0, y: 0, width: 120, height: 68 });
@@ -457,7 +457,7 @@ test('settings panel centers initially, preserves its position on resize, and st
   assert.equal(panel.getBounds().y, 630);
 });
 
-test('resizing a moved panel uses its current monitor', async () => {
+test('reopening a moved panel uses its current monitor', async () => {
   const { listeners, windows, screen } = await loadMain();
   listeners['open-panel'](null, false);
   const panel = windows[1];
@@ -467,7 +467,7 @@ test('resizing a moved panel uses its current monitor', async () => {
       ? { x: 1920, y: 0, width: 1920, height: 1080 }
       : { x: 0, y: 0, width: 1920, height: 1080 },
   });
-  listeners['resize-panel'](null, true);
+  listeners['open-panel'](null, false);
   assert.equal(panel.getBounds().x, 3520);
   assert.equal(panel.getBounds().y, 630);
   assert.equal(panel.getBounds().height, 450);
@@ -497,7 +497,7 @@ test('filter buttons toggle posterize and bound gray-value levels', async () => 
 });
 
 test('gray-value controls reflect posterize visibility and retain level limits', () => {
-  const source = fs.readFileSync(require.resolve('../index-1.3.8.html'), 'utf8');
+  const source = fs.readFileSync(require.resolve('../index-1.3.9.html'), 'utf8');
   const applySettings = source.match(/function applySettings\(s\) \{[\s\S]*?\n\}(?=\nwindow\.api\.onSettings)/)[0];
   const element = () => ({
     attributes: {},
@@ -506,7 +506,7 @@ test('gray-value controls reflect posterize visibility and retain level limits',
     setAttribute(name, value) { this.attributes[name] = value; },
   });
   const context = { settings: { showQuickFilterButtons: true } };
-  for (const name of ['quickAccess', 'quickFilterControls', 'quickAccessToggle', 'posterizeToggle',
+  for (const name of ['quickAccess', 'quickFilterControls', 'quickAccessToggle', 'posterizeToggle', 'grayscaleToggle',
     'valueWarningsToggle', 'saturationWarningsToggle', 'edgeDetectionToggle', 'warmCoolToggle',
     'saturationLegend', 'warmCoolLegend', 'thresholdToggle', 'thresholdLegend', 'thresholdSlider',
     'valueCount', 'fewerValues', 'moreValues']) {
@@ -572,7 +572,7 @@ test('warm/cool map replaces other checks and failed writes leave them unchanged
 
 test('all checks replace one another and toggling the active check turns all checks off', async () => {
   const { handlers, writes } = await loadMain();
-  const checks = ['posterize', 'edgeDetection', 'valueWarnings', 'saturationWarnings', 'warmCool', 'thresholdCheck'];
+  const checks = ['posterize', 'grayscaleCheck', 'edgeDetection', 'valueWarnings', 'saturationWarnings', 'warmCool', 'thresholdCheck'];
   handlers['adjust-filter'](null, 'posterize');
   for (const first of checks) {
     for (const second of checks) {
@@ -832,4 +832,19 @@ test('saturation warning settings reject invalid values and failed writes', asyn
   assert.equal('grayscale' in handlers['get-settings'](), false);
   assert.equal(handlers['get-settings']().saturationThreshold, 100);
   assert.equal(handlers['get-settings']().saturationBrightnessThreshold, 100);
+});
+
+test('slider updates ignore unknown keys and out-of-range values', async () => {
+  const { handlers, listeners } = await loadMain();
+  const before = handlers['get-settings']();
+  for (const patch of [null, [], { levels: 11 }, { levels: 1.5 }, { brightness: 101 }, { contrast: 0.1 },
+    { contrast: '2' }, { posterize: 'yes' }, { crop: { x: 0 } }, { captureWindowName: 'x' }]) {
+    listeners['set-settings'](null, patch);
+  }
+  assert.deepEqual(handlers['get-settings'](), before);
+  listeners['set-settings'](null, { levels: 8, brightness: -20, captureWindowName: 'x' });
+  const after = handlers['get-settings']();
+  assert.equal(after.levels, 8);
+  assert.equal(after.brightness, -20);
+  assert.equal(after.captureWindowName, before.captureWindowName);
 });

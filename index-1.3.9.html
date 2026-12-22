@@ -1,0 +1,2216 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>ValueScale</title>
+<style>
+  :root { --surface: #2C2C2C; --accent: #FF6C38; --white: #f5f5f5; --black: #1a1a1a; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--black); }
+  body { position: relative; }
+  canvas { display: block; width: 100vw; height: 100vh; }
+  .window-controls, .quick-access {
+    position: fixed;
+    z-index: 4;
+    top: 6px;
+    display: flex;
+    gap: 3px;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+  .window-controls { right: 6px; }
+  .quick-access {
+    top: 33px;
+    right: 6px;
+    width: 26px;
+    display: block;
+  }
+  .quick-filter-viewport {
+    display: grid;
+    grid-template-rows: 1fr;
+    max-height: calc(100vh - 56px);
+    overflow: hidden;
+    transition: grid-template-rows 600ms ease-in-out;
+  }
+  .quick-filter-controls {
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    scrollbar-width: none;
+  }
+  .quick-filter-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    transition: transform 600ms ease-in-out;
+  }
+  .quick-access.collapsed .quick-filter-viewport { grid-template-rows: 0fr; }
+  .quick-access.collapsed .quick-filter-stack { transform: translateY(-100%); }
+  .quick-filter-controls::-webkit-scrollbar { display: none; }
+  .quick-filter-stack > * { flex-shrink: 0; }
+  .quick-filter-stack [hidden] { display: none; }
+  .quick-divider { height: 1px; margin: 2px 4px; background: rgba(245, 245, 245, 0.3); }
+  #minimize { margin-left: 6px; }
+  /* After a moment without pointer movement the controls fade so the artwork is clear. */
+  body.idle .window-controls, body.idle .quick-access, body.idle .image-controls { opacity: 0; pointer-events: none; }
+  body.comparing #saturation-legend, body.comparing #warm-cool-legend, body.comparing #threshold-legend { display: none; }
+  #view-label {
+    position: fixed;
+    z-index: 5;
+    bottom: 8px;
+    left: 8px;
+    max-width: calc(100vw - 16px);
+    overflow: hidden;
+    padding: 4px 9px;
+    border-radius: 11px;
+    background: rgba(44, 44, 44, 0.94);
+    color: var(--white);
+    font: 600 11px "Segoe UI", sans-serif;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 150ms ease;
+  }
+  #view-label.visible { opacity: 1; }
+  #view-label.raised { bottom: 34px; }
+  body:hover .window-controls, body:hover .quick-access, body:hover .image-controls,
+  .window-controls:focus-within, .quick-access:focus-within, .image-controls:focus-within { opacity: 1; pointer-events: auto; }
+  .window-controls button, .quick-access button {
+    display: grid;
+    width: 26px;
+    height: 24px;
+    place-items: center;
+    border: 0;
+    border-radius: 4px;
+    background: rgba(44, 44, 44, 0.94);
+    color: var(--white);
+    cursor: pointer;
+  }
+  .window-controls button:not(:disabled):hover, .quick-access button:not(:disabled):hover { box-shadow: inset 0 0 0 1px var(--accent); }
+  .window-controls button:focus-visible, .quick-access button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  #quick-access-toggle { width: 100%; height: 17px; margin-top: 6px; }
+  #quick-access-toggle svg { width: 12px; height: 12px; transition: transform 600ms ease-in-out; }
+  .quick-access.collapsed #quick-access-toggle svg { transform: rotate(180deg); }
+  .quick-filter-controls button[aria-pressed="true"] { background: var(--accent); color: var(--black); }
+  .quick-filter-controls button:disabled, .value-count.disabled { opacity: 0.45; cursor: default; }
+  .quick-filter-stack svg, .window-controls svg { width: 14px; height: 14px; }
+  .value-count { display: grid; width: 26px; height: 24px; place-items: center; border-radius: 4px; background: rgba(44, 44, 44, 0.94); color: var(--white); font: 12px "Segoe UI", sans-serif; }
+  .quick-filter-controls button, .quick-filter-controls .value-count { width: 100%; }
+  #saturation-legend, #warm-cool-legend, #threshold-legend {
+    position: fixed;
+    z-index: 2;
+    bottom: 8px;
+    left: 50%;
+    box-sizing: border-box;
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    width: min(190px, calc(100vw - 16px));
+    color: var(--white);
+    font: 600 9px "Segoe UI", sans-serif;
+    text-shadow: 0 1px 3px #000;
+    pointer-events: none;
+    transform: translateX(-50%);
+  }
+  #saturation-legend[hidden], #warm-cool-legend[hidden], #threshold-legend[hidden] { display: none; }
+  .saturation-legend-gradient, .warm-cool-legend-gradient {
+    flex: 1;
+    min-width: 0;
+    height: 5px;
+    border-radius: 2px;
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6);
+  }
+  .saturation-legend-gradient {
+    background: linear-gradient(to right, #000122 0%, #0C0074 10.2%, #4D00C1 23.4%, #EC000E 41.8%, #FF7D00 53.7%, #FFFC86 76.6%, #FFFFFF 100%);
+  }
+  .warm-cool-legend-gradient {
+    background: linear-gradient(to right, #287bf5, #98a3b2, #ff700c);
+  }
+  #threshold-legend { pointer-events: auto; }
+  #threshold-slider {
+    appearance: none;
+    flex: 1;
+    min-width: 0;
+    height: 5px;
+    margin: 8px 0;
+    border-radius: 2px;
+    background: linear-gradient(to right, #000, #fff);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.6);
+    cursor: pointer;
+  }
+  #threshold-slider::-webkit-slider-thumb {
+    appearance: none;
+    width: 10px;
+    height: 16px;
+    border: 1px solid #fff;
+    border-radius: 3px;
+    background: var(--accent);
+    box-shadow: 0 1px 3px #000;
+  }
+  #threshold-slider:focus-visible { outline: 1px solid var(--accent); outline-offset: 4px; }
+  #update-notification {
+    position: fixed;
+    z-index: 3;
+    top: 50%;
+    left: 50%;
+    box-sizing: border-box;
+    max-width: calc(100vw - 32px);
+    padding: 16px;
+    border-radius: 8px;
+    background: rgba(44, 44, 44, 0.95);
+    color: var(--white);
+    font: 13px "Segoe UI", sans-serif;
+    text-align: center;
+    transform: translate(-50%, -50%);
+    animation: slideIn 300ms ease-out;
+    box-shadow: 0 8px 32px rgba(0, 0, 0, 0.5);
+  }
+  #update-notification[hidden] { display: none; }
+  #update-notification-content {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    align-items: center;
+  }
+  #update-notification-title {
+    font-weight: 600;
+    font-size: 14px;
+  }
+  #update-notification-buttons {
+    display: flex;
+    gap: 8px;
+    justify-content: center;
+  }
+  #update-notification-buttons button {
+    padding: 8px 16px;
+    border: none;
+    border-radius: 4px;
+    font: 12px "Segoe UI", sans-serif;
+    cursor: pointer;
+    transition: background-color 150ms ease;
+  }
+  #install-update-btn {
+    background: var(--accent);
+    color: var(--black);
+    font-weight: 600;
+  }
+  #install-update-btn:hover { background: #FF7D52; }
+  #install-update-btn:disabled { opacity: 0.5; cursor: default; }
+  #dismiss-update-btn {
+    background: rgba(255, 255, 255, 0.1);
+    color: var(--white);
+  }
+  #dismiss-update-btn:hover { background: rgba(255, 255, 255, 0.2); }
+  @keyframes slideIn {
+    from {
+      opacity: 0;
+      transform: translate(-50%, calc(-50% - 20px));
+    }
+    to {
+      opacity: 1;
+      transform: translate(-50%, -50%);
+    }
+  }
+  #quick-tooltip {
+    position: fixed;
+    z-index: 5;
+    box-sizing: border-box;
+    width: max-content;
+    padding: 4px 6px;
+    border-radius: 4px;
+    background: rgba(44, 44, 44, 0.96);
+    color: var(--white);
+    font: 11px/1.3 "Segoe UI", sans-serif;
+    overflow: hidden;
+    overflow-wrap: anywhere;
+    pointer-events: none;
+  }
+  @media (max-width: 155px) {
+    .window-controls { gap: 1px; }
+    #minimize { margin-left: 3px; }
+    #view-label { right: 6px; left: auto; }
+    .window-controls button { width: 17px; height: 17px; }
+    .quick-access { top: 26px; width: 24px; }
+    .quick-filter-viewport { max-height: calc(100vh - 43px); }
+    .quick-filter-stack { gap: 1px; }
+    .quick-filter-controls button, .quick-filter-controls .value-count { height: 17px; }
+    #quick-access-toggle { height: 14px; margin-top: 3px; }
+  }
+  @media (max-height: 241px) and (min-width: 360px) {
+    .quick-access { top: 6px; right: 180px; width: auto; display: flex; align-items: center; gap: 6px; }
+    .quick-filter-viewport { display: block; flex: none; width: min(229px, calc(100vw - 218px)); max-height: none; transition: width 600ms ease-in-out; }
+    .quick-filter-controls { width: 100%; overflow-x: auto; overflow-y: hidden; }
+    .quick-filter-stack { width: max-content; flex-direction: row; align-items: center; }
+    .quick-filter-controls button, .quick-filter-controls .value-count { width: 26px; }
+    #posterize-toggle { order: 1; }
+    #fewer-values { order: 2; }
+    #value-count { order: 3; }
+    #more-values { order: 4; }
+    #grayscale-toggle { order: 5; }
+    .quick-divider { order: 6; width: 1px; height: 16px; margin: 0 2px; }
+    #edge-detection-toggle { order: 7; }
+    #value-warnings-toggle { order: 8; }
+    #saturation-warnings-toggle { order: 9; }
+    #warm-cool-toggle { order: 10; }
+    #threshold-toggle { order: 11; }
+    #quick-access-toggle { order: -1; flex: none; width: 26px; height: 24px; margin-top: 0; }
+    #quick-access-toggle svg { transform: rotate(90deg); }
+    .quick-access.collapsed #quick-access-toggle svg { transform: rotate(-90deg); }
+    .quick-access.collapsed .quick-filter-viewport { width: 0; }
+    .quick-access.collapsed .quick-filter-stack { transform: translateX(100%); }
+  }
+  .minimize-icon { width: 9px; height: 5px; border-bottom: 1px solid currentColor; }
+  .maximize-icon { width: 9px; height: 8px; border: 1px solid currentColor; }
+  .close-icon { position: relative; width: 11px; height: 11px; }
+  .close-icon::before, .close-icon::after {
+    position: absolute;
+    top: 5px;
+    left: 0;
+    width: 11px;
+    height: 1px;
+    background: currentColor;
+    content: "";
+    transform: rotate(45deg);
+  }
+  .close-icon::after { transform: rotate(-45deg); }
+  #capture-error {
+    position: fixed;
+    z-index: 2;
+    top: 38px;
+    left: 8px;
+    max-width: calc(100vw - 32px);
+    padding: 5px 8px;
+    border-radius: 4px;
+    background: rgba(44, 44, 44, 0.94);
+    color: var(--accent);
+    font: 12px "Segoe UI", sans-serif;
+    pointer-events: none;
+  }
+  #capture-error.info { color: var(--white); }
+  #window-selection-prompt {
+    position: fixed;
+    z-index: 3;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+  }
+  #window-selection-prompt[hidden] { display: none; }
+  .window-selection-card {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 8px;
+    padding: 0;
+    color: var(--white);
+    font: 14px "Segoe UI", sans-serif;
+    text-align: center;
+    pointer-events: none;
+  }
+  .window-selection-card button {
+    padding: 9px 16px;
+    border: 0;
+    border-radius: 5px;
+    background: var(--accent);
+    color: var(--black);
+    cursor: pointer;
+    font: inherit;
+    font-weight: 600;
+    pointer-events: auto;
+  }
+  .window-selection-card button:hover { filter: brightness(1.1); }
+  .window-selection-card button:focus-visible { outline: 2px solid var(--white); outline-offset: 3px; }
+  .window-selection-card #open-image {
+    background: var(--surface);
+    color: var(--white);
+    font-weight: 400;
+  }
+  .window-selection-hint { flex-basis: 100%; color: rgba(245, 245, 245, 0.6); font-size: 12px; }
+  body.drag-over::after {
+    position: fixed;
+    z-index: 6;
+    inset: 4px;
+    border: 2px dashed var(--accent);
+    border-radius: 6px;
+    content: "";
+    pointer-events: none;
+  }
+  #discard-image {
+    position: fixed;
+    z-index: 4;
+    top: 6px;
+    left: 6px;
+    display: grid;
+    width: 26px;
+    height: 24px;
+    place-items: center;
+    border: 0;
+    border-radius: 4px;
+    background: rgba(44, 44, 44, 0.94);
+    color: var(--white);
+    cursor: pointer;
+  }
+  #discard-image[hidden] { display: none; }
+  #discard-image:hover { box-shadow: inset 0 0 0 1px var(--accent); }
+  #discard-image:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  /* Wraps into more columns when the projection is short, clear of the legends below. */
+  .image-controls {
+    position: fixed;
+    z-index: 4;
+    top: 33px;
+    left: 6px;
+    display: flex;
+    flex-flow: column wrap;
+    align-content: flex-start;
+    gap: 3px;
+    max-height: calc(100vh - 63px);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 120ms ease;
+  }
+  .image-controls[hidden] { display: none; }
+  .image-controls button, #zoom-level {
+    display: grid;
+    width: 26px;
+    height: 24px;
+    place-items: center;
+    padding: 0;
+    border: 0;
+    border-radius: 4px;
+    background: rgba(44, 44, 44, 0.94);
+    color: var(--white);
+  }
+  .image-controls button { cursor: pointer; }
+  .image-controls button:not(:disabled):hover { box-shadow: inset 0 0 0 1px var(--accent); }
+  .image-controls button:focus-visible { outline: 1px solid var(--accent); outline-offset: 2px; }
+  .image-controls button[aria-pressed="true"] { background: var(--accent); color: var(--black); }
+  .image-controls button:disabled { opacity: 0.45; cursor: default; }
+  .image-controls svg { width: 14px; height: 14px; }
+  #zoom-level { font: 9px "Segoe UI", sans-serif; }
+  .image-controls:not([hidden]) ~ #capture-error { left: 40px; max-width: calc(100vw - 64px); }
+  canvas.can-pan { cursor: grab; }
+  canvas.panning { cursor: grabbing; }
+  @media (max-width: 155px) {
+    #discard-image { top: auto; bottom: 6px; }
+    .image-controls { top: 26px; gap: 1px; }
+    .image-controls button, #zoom-level { width: 24px; height: 17px; }
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="saturation-legend" role="img" aria-label="Saturation scale, dull to vivid" hidden>
+  <span aria-hidden="true">DULL</span>
+  <span class="saturation-legend-gradient" aria-hidden="true"></span>
+  <span aria-hidden="true">VIVID</span>
+</div>
+<div id="warm-cool-legend" role="img" aria-label="Temperature scale, cool to warm" hidden>
+  <span aria-hidden="true">COOL</span>
+  <span class="warm-cool-legend-gradient" aria-hidden="true"></span>
+  <span aria-hidden="true">WARM</span>
+</div>
+<div id="threshold-legend" hidden>
+  <span aria-hidden="true">DARK</span>
+  <input id="threshold-slider" type="range" min="0" max="255" step="1" value="128" aria-label="Threshold level">
+  <span aria-hidden="true">LIGHT</span>
+</div>
+<div id="update-notification" role="status" aria-label="Update notification" hidden></div>
+<div id="image-controls" class="image-controls" role="group" aria-label="Image view" hidden>
+  <button id="zoom-in" type="button" aria-label="Zoom in (scroll up)" title="Zoom in (scroll up)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5M5 7h4M7 5v4"/></svg></button>
+  <span id="zoom-level" role="status" aria-label="Zoom: 100%" title="Zoom">100%</span>
+  <button id="zoom-out" type="button" aria-label="Zoom out (scroll down)" title="Zoom out (scroll down)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="7" cy="7" r="5"/><path d="M11 11l3.5 3.5M5 7h4"/></svg></button>
+  <button id="pan-toggle" type="button" aria-label="Pan with left-drag (or middle-drag anytime)" title="Pan with left-drag (or middle-drag anytime)" aria-pressed="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5v13M1.5 8h13M6 3.5l2-2 2 2M6 12.5l2 2 2-2M3.5 6l-2 2 2 2M12.5 6l2 2-2 2"/></svg></button>
+  <button id="flip-horizontal" type="button" aria-label="Flip horizontally" title="Flip horizontally" aria-pressed="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5v13" stroke-dasharray="2 2"/><path d="M5.5 4v8H1.5z"/><path d="M10.5 4v8h4z" fill="currentColor"/></svg></button>
+  <button id="flip-vertical" type="button" aria-label="Flip vertically" title="Flip vertically" aria-pressed="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 8h13" stroke-dasharray="2 2"/><path d="M4 5.5h8V1.5z"/><path d="M4 10.5h8v4z" fill="currentColor"/></svg></button>
+  <button id="reset-view" type="button" aria-label="Reset view" title="Reset view"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg></button>
+</div>
+<div id="capture-error" hidden></div>
+<div id="window-selection-prompt" role="dialog" aria-label="Choose a source" hidden>
+  <div class="window-selection-card">
+    <button id="select-window" type="button">Choose a window to capture</button>
+    <button id="open-image" type="button">Open image</button>
+    <span class="window-selection-hint">or drop or paste an image here</span>
+    <input id="image-file" type="file" accept="image/*" hidden>
+  </div>
+</div>
+<button id="discard-image" type="button" aria-label="Discard image" title="Discard image" hidden><span class="close-icon"></span></button>
+<div class="window-controls" aria-label="Window controls">
+  <!-- Settings icon: Lucide Icons, ISC License.
+  Copyright (c) 2026 Lucide Icons and Contributors
+  Permission to use, copy, modify, and/or distribute this software for any
+  purpose with or without fee is hereby granted, provided that the above
+  copyright notice and this permission notice appear in all copies.
+  THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+  WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+  MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+  ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+  WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+  ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+  OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE. -->
+  <button id="open-settings" type="button" aria-label="Settings" title="Settings · Hold Space to see the original"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"/><circle cx="12" cy="12" r="3"/></svg></button>
+  <button id="open-image-control" type="button" aria-label="Open image (Ctrl+O)" title="Open image (Ctrl+O)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="2" width="12" height="12" rx="1"/><circle cx="5.5" cy="5.5" r="1"/><path d="m3 12 3.5-3.5 2 2 1.5-1.5 3 3"/></svg></button>
+  <button id="save-screenshot" type="button" aria-label="Copy screenshot to clipboard (Ctrl+C)" title="Copy screenshot to clipboard (Ctrl+C)"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round" aria-hidden="true"><path d="M2 5h3l1-2h4l1 2h3v8H2z"/><circle cx="8" cy="9" r="2.5"/></svg></button>
+  <button id="minimize" type="button" aria-label="Minimize" title="Minimize"><span class="minimize-icon"></span></button>
+  <button id="maximize" type="button" aria-label="Maximize or restore" title="Maximize or restore"><span class="maximize-icon"></span></button>
+  <button id="close" class="close" type="button" aria-label="Close" title="Close"><span class="close-icon"></span></button>
+</div>
+<div class="quick-access">
+  <div class="quick-filter-viewport">
+  <div id="quick-filter-controls" class="quick-filter-controls">
+  <div class="quick-filter-stack">
+  <button id="posterize-toggle" class="quick-filter-button" type="button" aria-label="Toggle posterize" title="Posterize (1)" aria-keyshortcuts="1" aria-pressed="true"><svg viewBox="0 0 16 16" aria-hidden="true"><rect x="1" y="2" width="4" height="12" fill="currentColor" opacity=".35"/><rect x="6" y="2" width="4" height="12" fill="currentColor" opacity=".65"/><rect x="11" y="2" width="4" height="12" fill="currentColor"/></svg></button>
+  <button id="more-values" class="quick-filter-button" type="button" aria-label="More gray values" title="More gray values (+)" aria-keyshortcuts="+"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8h10M8 3v10"/></svg></button>
+  <span id="value-count" class="quick-filter-button value-count" role="status" aria-label="Gray values: 4" title="Gray values (excluding black and white)">4</span>
+  <button id="fewer-values" class="quick-filter-button" type="button" aria-label="Fewer gray values" title="Fewer gray values (−)" aria-keyshortcuts="-"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 8h10"/></svg></button>
+  <button id="grayscale-toggle" class="quick-filter-button" type="button" aria-label="Toggle grayscale" title="Grayscale (2)" aria-keyshortcuts="2" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><defs><linearGradient id="grayscale-icon-gradient" x1="0" x2="1" y1="0" y2="0"><stop offset="0" stop-color="currentColor" stop-opacity=".2"/><stop offset="1" stop-color="currentColor"/></linearGradient></defs><rect x="1" y="2" width="14" height="12" fill="url(#grayscale-icon-gradient)"/></svg></button>
+  <span class="quick-divider" aria-hidden="true"></span>
+  <button id="edge-detection-toggle" class="quick-filter-button" type="button" aria-label="Toggle edge view" title="Edge view (3)" aria-keyshortcuts="3" aria-pressed="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 2h12v12H2z" opacity=".5"/><path d="M9.5 2 6.5 5v3L9 10l-2 4"/></svg></button>
+  <button id="value-warnings-toggle" class="quick-filter-button" type="button" aria-label="Toggle value warnings" title="Value warnings (4)" aria-keyshortcuts="4" aria-pressed="false"><svg viewBox="0 0 16 16" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="4" cy="8" r="2.7" fill="none"/><circle cx="12" cy="8" r="2.7" fill="currentColor"/></svg></button>
+  <button id="saturation-warnings-toggle" class="quick-filter-button" type="button" aria-label="Toggle saturation warnings" title="Saturation warnings (5)" aria-keyshortcuts="5" aria-pressed="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M8 1.5C6.5 4 3.5 7 3.5 9.5a4.5 4.5 0 0 0 9 0C12.5 7 9.5 4 8 1.5Z" fill="currentColor" fill-opacity=".35"/><path d="M6 9.5c0 1.1.9 2 2 2"/></svg></button>
+  <button id="warm-cool-toggle" class="quick-filter-button" type="button" aria-label="Toggle warm/cool map" title="Warm/cool map (6)" aria-keyshortcuts="6" aria-pressed="false"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 1a7 7 0 0 0 0 14Z" fill="currentColor" opacity=".45"/><path d="M8 1a7 7 0 0 1 0 14Z" fill="currentColor"/></svg></button>
+  <button id="threshold-toggle" class="quick-filter-button" type="button" aria-label="Toggle threshold check" title="Threshold check (7)" aria-keyshortcuts="7" aria-pressed="false"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M1.5 13h6.5V3h6.5"/><path d="M1.5 3h4" opacity=".4"/><path d="M10.5 13h4" opacity=".4"/></svg></button>
+  </div>
+  </div>
+  </div>
+  <button id="quick-access-toggle" type="button" aria-label="Hide quick controls" aria-expanded="true" aria-controls="quick-filter-controls" title="Hide quick controls"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 10l4-4 4 4"/></svg></button>
+</div>
+<div id="quick-tooltip" role="tooltip" hidden></div>
+<div id="view-label" role="status" aria-live="polite"></div>
+<script>
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl', { antialias: false, alpha: false });
+
+const VS = `
+attribute vec2 p;
+varying vec2 uv;
+void main() {
+  uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5);
+  gl_Position = vec4(p, 0.0, 1.0);
+}`;
+
+const FS = `
+precision highp float;
+varying vec2 uv;
+uniform sampler2D tex;
+uniform vec4 crop;
+uniform float levels;
+uniform float bright;
+uniform float contrast;
+uniform float posterize;
+uniform float grayscaleCheck;
+uniform float valueWarnings;
+uniform float darkThreshold;
+uniform float lightThreshold;
+uniform float saturationWarnings;
+uniform float saturationBrightnessThreshold;
+uniform float warmCool;
+uniform float thresholdCheck;
+uniform float thresholdLevel;
+uniform float pixelRatio;
+vec3 warningOverlay(vec3 base, vec3 color, float direction, float stripeOpacity) {
+  float stripe = 1.0 - step(6.0, mod((gl_FragCoord.x + direction * gl_FragCoord.y) / pixelRatio, 12.0));
+  return mix(base, color, 0.1 + stripe * (stripeOpacity - 0.1));
+}
+vec3 saturationGradient(float saturation) {
+  if (saturation < 0.102)
+    return mix(vec3(0.0, 1.0, 34.0), vec3(12.0, 0.0, 116.0), saturation / 0.102) / 255.0;
+  if (saturation < 0.234)
+    return mix(vec3(12.0, 0.0, 116.0), vec3(77.0, 0.0, 193.0), (saturation - 0.102) / 0.132) / 255.0;
+  if (saturation < 0.418)
+    return mix(vec3(77.0, 0.0, 193.0), vec3(236.0, 0.0, 14.0), (saturation - 0.234) / 0.184) / 255.0;
+  if (saturation < 0.537)
+    return mix(vec3(236.0, 0.0, 14.0), vec3(255.0, 125.0, 0.0), (saturation - 0.418) / 0.119) / 255.0;
+  if (saturation < 0.766)
+    return mix(vec3(255.0, 125.0, 0.0), vec3(255.0, 252.0, 134.0), (saturation - 0.537) / 0.229) / 255.0;
+  return mix(vec3(255.0, 252.0, 134.0), vec3(255.0), (saturation - 0.766) / 0.234) / 255.0;
+}
+void main() {
+  vec3 c = texture2D(tex, crop.xy + uv * crop.zw).rgb;
+  float grayscale = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  float adjusted = clamp((grayscale - 0.5) * contrast + 0.5 + bright / 100.0, 0.0, 1.0);
+  float q = min(floor(adjusted * levels), levels - 1.0) / (levels - 1.0);
+  float outputValue = posterize > 0.5 ? q : grayscale;
+  vec3 outputColor = posterize < 0.5 && grayscaleCheck < 0.5 && valueWarnings < 0.5 && saturationWarnings < 0.5
+    && warmCool < 0.5 ? c : vec3(outputValue);
+  float highest = max(c.r, max(c.g, c.b));
+  float lowest = min(c.r, min(c.g, c.b));
+  float saturation = highest - lowest;
+  if (thresholdCheck > 0.5) {
+    outputColor = vec3(step(thresholdLevel / 255.0, grayscale));
+  } else {
+    if (warmCool > 0.5) {
+      float temperature = c.r - c.b;
+      vec3 neutral = vec3(152.0, 163.0, 178.0) / 255.0;
+      vec3 endpoint = temperature < 0.0
+        ? vec3(40.0, 123.0, 245.0) / 255.0
+        : vec3(255.0, 112.0, 12.0) / 255.0;
+      outputColor = mix(neutral, endpoint, min(abs(temperature) * 2.0, 1.0));
+    } else if (saturationWarnings > 0.5 && highest > saturationBrightnessThreshold / 100.0) {
+      float threshold = saturationBrightnessThreshold / 100.0;
+      outputColor = mix(outputColor, saturationGradient(saturation), smoothstep(threshold, threshold + 0.1, highest));
+    }
+    if (valueWarnings > 0.5) {
+      if (grayscale <= darkThreshold) {
+        outputColor = warningOverlay(outputColor, vec3(0.35, 0.82, 1.0), 1.0, 0.4);
+      } else if (grayscale >= lightThreshold) {
+        outputColor = warningOverlay(outputColor, vec3(1.0, 0.62, 0.35), -1.0, 0.4);
+      }
+    }
+  }
+  gl_FragColor = vec4(outputColor, 1.0);
+}`;
+
+function compile(type, src) {
+  const s = gl.createShader(type);
+  gl.shaderSource(s, src);
+  gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.linkProgram(prog);
+gl.useProgram(prog);
+
+const buf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog, 'p');
+gl.enableVertexAttribArray(loc);
+gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+
+const tex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, tex);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+const U = {
+  crop: gl.getUniformLocation(prog, 'crop'),
+  levels: gl.getUniformLocation(prog, 'levels'),
+  bright: gl.getUniformLocation(prog, 'bright'),
+  contrast: gl.getUniformLocation(prog, 'contrast'),
+  posterize: gl.getUniformLocation(prog, 'posterize'),
+  grayscaleCheck: gl.getUniformLocation(prog, 'grayscaleCheck'),
+  valueWarnings: gl.getUniformLocation(prog, 'valueWarnings'),
+  darkThreshold: gl.getUniformLocation(prog, 'darkThreshold'),
+  lightThreshold: gl.getUniformLocation(prog, 'lightThreshold'),
+  saturationWarnings: gl.getUniformLocation(prog, 'saturationWarnings'),
+  saturationBrightnessThreshold: gl.getUniformLocation(prog, 'saturationBrightnessThreshold'),
+  warmCool: gl.getUniformLocation(prog, 'warmCool'),
+  thresholdCheck: gl.getUniformLocation(prog, 'thresholdCheck'),
+  thresholdLevel: gl.getUniformLocation(prog, 'thresholdLevel'),
+  pixelRatio: gl.getUniformLocation(prog, 'pixelRatio'),
+};
+
+// Edge view: smooth the image, find continuous edge lines, measure how wide the
+// transition is and average the result along each line. Soft edges are found at
+// progressively larger scales, and each widens into a halftone as it gets softer.
+const EDGE_VS = `
+attribute vec2 p;
+varying vec2 pos;
+void main() {
+  pos = p * 0.5 + 0.5;
+  gl_Position = vec4(p, 0.0, 1.0);
+}`;
+
+const EDGE_BLUR_FS = `
+precision highp float;
+varying vec2 pos;
+uniform sampler2D tex;
+uniform vec4 crop;
+uniform vec2 sourceSize;
+uniform vec2 blurStep;
+uniform float fromSource;
+void main() {
+  vec3 sum = vec3(0.0);
+  float total = 0.0;
+  vec2 halfTexel = min(0.5 / sourceSize, crop.zw * 0.5);
+  for (int i = -8; i <= 8; i++) {
+    float t = float(i) / 8.0 * 2.5;
+    float weight = exp(-0.5 * t * t);
+    vec2 q = pos + blurStep * t;
+    if (fromSource > 0.5) {
+      q = clamp(crop.xy + vec2(q.x, 1.0 - q.y) * crop.zw, crop.xy + halfTexel, crop.xy + crop.zw - halfTexel);
+    }
+    sum += texture2D(tex, q).rgb * weight;
+    total += weight;
+  }
+  gl_FragColor = vec4(sum / total, 1.0);
+}`;
+
+// Local edge direction, stored so that it can be averaged: opposite slopes agree.
+const EDGE_DIRECTION_FS = `
+precision highp float;
+varying vec2 pos;
+uniform sampler2D tex;
+uniform vec2 viewportSize;
+void main() {
+  vec2 px = 1.0 / viewportSize;
+  vec3 dx = (texture2D(tex, pos + vec2(px.x, 0.0)).rgb - texture2D(tex, pos - vec2(px.x, 0.0)).rgb) * 8.0;
+  vec3 dy = (texture2D(tex, pos + vec2(0.0, px.y)).rgb - texture2D(tex, pos - vec2(0.0, px.y)).rgb) * 8.0;
+  gl_FragColor = vec4(dot(dx, dx), dot(dx, dy), dot(dy, dy), 1.0);
+}`;
+
+// Averages the image along the edge direction, which steadies lines and removes
+// the small hairs that cross them without softening the edges themselves.
+const EDGE_FLOW_FS = `
+precision highp float;
+varying vec2 pos;
+uniform sampler2D tex;
+uniform sampler2D direction;
+uniform vec2 viewportSize;
+uniform float stride;
+vec3 tangentAt(vec2 q) {
+  vec3 d = texture2D(direction, q).rgb;
+  float spread = length(vec2(d.r - d.b, 2.0 * d.g));
+  float angle = spread < 0.0000001 ? 0.0 : 0.5 * atan(2.0 * d.g, d.r - d.b);
+  return vec3(-sin(angle), cos(angle), spread / max(d.r + d.b, 0.0001));
+}
+void main() {
+  vec3 start = tangentAt(pos);
+  vec4 sum = vec4(texture2D(tex, pos).rgb, 1.0);
+  float reach = stride * mix(0.35, 1.0, smoothstep(0.1, 0.6, start.z));
+  for (int side = 0; side < 2; side++) {
+    vec2 heading = side == 0 ? start.xy : -start.xy;
+    vec2 q = pos;
+    for (int i = 1; i <= 7; i++) {
+      q += heading * reach / viewportSize;
+      float t = float(i) / 7.0 * 2.0;
+      sum += vec4(texture2D(tex, q).rgb, 1.0) * exp(-0.5 * t * t);
+      vec2 next = tangentAt(q).xy;
+      heading = dot(next, heading) < 0.0 ? -next : next;
+    }
+  }
+  gl_FragColor = vec4(sum.rgb / sum.a, 1.0);
+}`;
+
+// The eye adapts to dark areas, where small differences still read as clear edges.
+// Contrast there counts for more; areas of middle brightness and above are unchanged.
+// The limit keeps noise in near-black areas from turning into edges.
+const EDGE_DARK_GAIN = `
+float darkGain(vec3 color) {
+  float brightness = length(color) / 1.7320508;
+  return clamp(pow(0.45 / (brightness + 0.03), 1.3), 1.0, 4.5);
+}`;
+
+const EDGE_MEASURE_FS = `
+precision highp float;
+${EDGE_DARK_GAIN}
+varying vec2 pos;
+uniform sampler2D tex;
+uniform sampler2D smoothed;
+uniform vec4 crop;
+uniform vec2 sourceSize;
+uniform vec2 viewportSize;
+uniform float sigma;
+uniform float lineRadius;
+uniform float dotScale;
+uniform sampler2D direction;
+uniform float useDirection;
+const float PI = 3.14159265;
+vec3 sourceAt(vec2 coord) {
+  vec2 halfTexel = min(0.5 / sourceSize, crop.zw * 0.5);
+  return texture2D(tex, clamp(coord, crop.xy + halfTexel, crop.xy + crop.zw - halfTexel)).rgb;
+}
+void gradientAt(vec2 q, out vec3 dx, out vec3 dy) {
+  vec2 px = 1.0 / viewportSize;
+  dx = (texture2D(smoothed, q + vec2(px.x, 0.0)).rgb - texture2D(smoothed, q - vec2(px.x, 0.0)).rgb) * 0.5;
+  dy = (texture2D(smoothed, q + vec2(0.0, px.y)).rgb - texture2D(smoothed, q - vec2(0.0, px.y)).rgb) * 0.5;
+}
+float slopeAt(vec2 q, vec2 normal) {
+  vec3 dx; vec3 dy;
+  gradientAt(q, dx, dy);
+  return length(dx * normal.x + dy * normal.y);
+}
+// The share of the color change around an edge that happens right at the line. It is
+// averaged along the edge to cancel out texture.
+float sharpShare(vec2 center, vec2 normal, vec3 axis) {
+  vec2 across = normal * sigma / viewportSize;
+  vec2 along = vec2(-normal.y, normal.x) * sigma / viewportSize;
+  vec3 near = vec3(0.0);
+  vec3 wide = vec3(0.0);
+  for (int i = -4; i <= 4; i++) {
+    vec2 q = center + along * float(i) * 2.0;
+    near += texture2D(smoothed, q + across * 2.0).rgb - texture2D(smoothed, q - across * 2.0).rgb;
+    wide += texture2D(smoothed, q + across * 8.0).rgb - texture2D(smoothed, q - across * 8.0).rgb;
+  }
+  return dot(near, axis) / max(dot(wide, axis), 0.0001);
+}
+// Returns (width, color difference, found). Width is in edge units. found is 0
+// when the transition extends past the samples.
+vec3 measureTransition(vec2 coord, vec2 across, vec2 along, vec3 axis, float stepSize, float reach) {
+  float profile[25];
+  for (int i = 0; i < 25; i++) {
+    vec2 q = coord + across * (float(i) - 12.0) * stepSize;
+    vec3 sum = vec3(0.0);
+    for (int j = -4; j <= 4; j++) sum += sourceAt(q + along * float(j) * 1.5);
+    profile[i] = dot(sum, axis) / 9.0;
+  }
+  float slope[25];
+  slope[0] = 0.0;
+  slope[24] = 0.0;
+  float start = 12.0;
+  float steepest = 0.0;
+  for (int i = 1; i < 24; i++) {
+    slope[i] = (profile[i + 1] - profile[i - 1]) * 0.5;
+    if (abs(float(i) - 12.0) * stepSize <= reach + stepSize && slope[i] > steepest) {
+      steepest = slope[i];
+      start = float(i);
+    }
+  }
+  if (steepest <= 0.0) return vec3(0.0);
+  // The transition ends where its slope levels off relative to its own peak.
+  float stopSlope = steepest * 0.15;
+  float low = -1.0;
+  float high = -1.0;
+  float lowValue = 0.0;
+  float highValue = 0.0;
+  for (int i = 1; i < 24; i++) {
+    if (float(i) > start && high < 0.0) {
+      if (slope[i] < stopSlope) { high = float(i); highValue = profile[i]; }
+      else steepest = max(steepest, slope[i]);
+    }
+    if (float(24 - i) < start && low < 0.0) {
+      if (slope[24 - i] < stopSlope) { low = float(24 - i); lowValue = profile[24 - i]; }
+      else steepest = max(steepest, slope[24 - i]);
+    }
+  }
+  if (low < 0.0 || high < 0.0) return vec3(0.0);
+  float difference = highValue - lowValue;
+  return vec3(difference / steepest * stepSize, difference, 1.0);
+}
+void main() {
+  gl_FragColor = vec4(0.0);
+  vec3 dx; vec3 dy;
+  gradientAt(pos, dx, dy);
+  // Direction of greatest color change, so edges between equal values count too.
+  float xx = dot(dx, dx);
+  float xy = dot(dx, dy);
+  float yy = dot(dy, dy);
+  if (xx + yy < 0.0000002) return;
+  float angle = abs(xy) + abs(xx - yy) < 0.000000001 ? 0.0 : 0.5 * atan(2.0 * xy, xx - yy);
+  vec2 normal = vec2(cos(angle), sin(angle));
+  vec3 axis = dx * normal.x + dy * normal.y;
+  float here = length(axis);
+  // Locate the crest of the slope to a fraction of a pixel for smooth lines.
+  float spacing = max(1.0, sigma * 0.7);
+  vec2 stepAcross = normal * spacing / viewportSize;
+  float before = slopeAt(pos - stepAcross, normal);
+  float after = slopeAt(pos + stepAcross, normal);
+  float curve = before - 2.0 * here + after;
+  if (curve >= -0.02 * here) return;
+  float offset = 0.5 * (before - after) / curve * spacing;
+  float coverage = 1.0 - smoothstep(lineRadius - 0.5, lineRadius + 0.5, abs(offset));
+  if (coverage <= 0.0) return;
+
+  // Widths are relative to a 1920-pixel source so large images are judged as viewed.
+  float longest = max(sourceSize.x, sourceSize.y);
+  float unitPixels = max(1.0, longest / 1920.0);
+  vec2 center = pos + normal * offset / viewportSize;
+  vec2 coord = crop.xy + vec2(center.x, 1.0 - center.y) * crop.zw;
+  vec2 across = vec2(normal.x, -normal.y);
+  vec2 along = vec2(-across.y, across.x);
+  vec2 unit = unitPixels / sourceSize;
+  float reach = min(sigma * crop.z * sourceSize.x / viewportSize.x / unitPixels, 6.0);
+  axis /= here;
+  vec3 transition = measureTransition(coord, across * unit, along * unit, axis, 1.0, reach);
+  if (transition.z < 0.5) transition = measureTransition(coord, across * unit, along * unit, axis, 3.0, reach);
+  // Brushwork and cracks can make a soft edge look abrupt up close, so also judge
+  // the width from how quickly the smoothed slope falls off beside the crest.
+  float pixelsPerUnit = unitPixels * viewportSize.x / (crop.z * sourceSize.x);
+  float falloff = clamp((before + after) / (2.0 * here), 0.01, 0.98);
+  float spreadSquared = spacing * spacing / (-2.0 * log(falloff));
+  float broadWidth = 2.5 * sqrt(max(spreadSquared - sigma * sigma * 1.15, 0.0)) / pixelsPerUnit;
+  // In the dark, grain is large beside the edge itself and looks like a sharp
+  // transition, so the smoothed width counts fully there.
+  float gain = darkGain(texture2D(smoothed, center).rgb);
+  float darkness = smoothstep(1.0, 2.0, gain);
+  float broadShare = mix(0.6, 1.0, darkness);
+  transition.x = transition.z < 0.5 ? broadWidth : max(transition.x, broadWidth * broadShare);
+  // In dot-sized steps, to match the point where the halftone takes over. An edge
+  // too wide for the samples is left entirely to the halftone.
+  float softness = transition.z < 0.5 ? 1.0 : smoothstep(3.0, 11.0, transition.x * pixelsPerUnit / dotScale);
+  // A bump in the texture of a soft dark edge covers only part of the change across it.
+  if (darkness > 0.0) softness = max(softness, darkness * (1.0 - smoothstep(0.6, 0.85, sharpShare(center, normal, axis))));
+  // Judge contrast on the smoothed image, where fine texture cancels out, and undo
+  // the effect of the smoothing and of the edge's own width on its slope.
+  float spread = length(vec2(sigma, transition.x * pixelsPerUnit / 2.5));
+  float difference = here * 2.5 * spread * gain;
+  if (useDirection > 0.5) {
+    // Fade lines that are weak beside a stronger edge, or in tangled texture.
+    vec3 d = texture2D(direction, pos).rgb;
+    float total = max(d.r + d.b, 0.0001);
+    float order = length(vec2(d.r - d.b, 2.0 * d.g)) / total;
+    difference *= smoothstep(0.25, 0.6, here * 16.0 / sqrt(total)) * smoothstep(0.12, 0.4, order);
+  }
+  // Color difference is stored as its square root to keep faint edges precise.
+  gl_FragColor = vec4(coverage, sqrt(clamp(difference, 0.0, 1.0)), softness, fract(angle / PI + 1.0));
+}`;
+
+const EDGE_LINE_FS = `
+precision highp float;
+varying vec2 pos;
+uniform sampler2D edges;
+uniform vec2 viewportSize;
+uniform float edgeSensitivity;
+uniform float traceStep;
+const float PI = 3.14159265;
+const int STEPS = 16;
+vec4 totals;
+// Follow the line in one direction, adding up its contrast and softness.
+void trace(vec2 start, float sign) {
+  vec2 q = start;
+  float a = texture2D(edges, start).a * PI;
+  vec2 heading = vec2(-sin(a), cos(a)) * sign;
+  for (int i = 0; i < STEPS; i++) {
+    q += heading * traceStep / viewportSize;
+    vec2 side = vec2(-heading.y, heading.x) * traceStep / viewportSize;
+    vec4 e = texture2D(edges, q);
+    vec4 l = texture2D(edges, q - side);
+    vec4 r = texture2D(edges, q + side);
+    vec2 best = q;
+    if (l.r > e.r) { e = l; best = q - side; }
+    if (r.r > e.r) { e = r; best = q + side; }
+    if (e.r <= 0.0) break;
+    q = mix(q, best, 0.5);
+    a = e.a * PI;
+    vec2 next = vec2(-sin(a), cos(a));
+    float turn = dot(next, heading);
+    if (abs(turn) < 0.5) break;
+    heading = next * (turn < 0.0 ? -1.0 : 1.0);
+    totals += vec4(e.g * e.g, e.b, 1.0, 1.0);
+  }
+}
+void main() {
+  gl_FragColor = vec4(0.0);
+  vec4 edge = texture2D(edges, pos);
+  if (edge.r <= 0.0) return;
+  totals = vec4(edge.g * edge.g, edge.b, 1.0, 1.0);
+  trace(pos, 1.0);
+  trace(pos, -1.0);
+  // Contrast only rejects noise; it does not affect how hard or soft a line looks.
+  float faintness = (100.0 - edgeSensitivity) / 100.0;
+  float minimum = 0.012 + 0.5 * faintness * faintness;
+  float line = edge.r * smoothstep(minimum, minimum * 1.6, totals.x / totals.z);
+  // Short fragments are texture rather than edges.
+  line *= smoothstep(10.0, 17.0, totals.w);
+  gl_FragColor = vec4(line, totals.y / totals.z, 0.0, 1.0);
+}`;
+
+// Finds edges whose softness matches one scale. The smoothed image has a blur of
+// two of its own pixels; finer is a sharper version of the same image.
+const EDGE_SOFT_FS = `
+precision highp float;
+${EDGE_DARK_GAIN}
+varying vec2 pos;
+uniform sampler2D tex;
+uniform sampler2D finer;
+uniform vec2 targetSize;
+uniform float edgeSensitivity;
+uniform float levelScale;
+const float SIGMA = 2.0;
+float slopeAt(sampler2D image, vec2 q, vec2 normal, float reach) {
+  vec2 d = normal * reach / targetSize;
+  return length(texture2D(image, q + d).rgb - texture2D(image, q - d).rgb) / (2.0 * reach);
+}
+float scaleMatch(float softness) {
+  float match = clamp(1.0 - abs(log2(softness / SIGMA)), 0.0, 1.0);
+  // Edges softer than the last scale still belong to it.
+  return softness > SIGMA ? max(match, levelScale) : match;
+}
+float contrastGate(float difference) {
+  float faintness = (100.0 - edgeSensitivity) / 100.0;
+  float minimum = 0.012 + 0.5 * faintness * faintness;
+  return smoothstep(minimum * 0.5, minimum * 4.0, difference);
+}
+float softEdge() {
+  vec2 px = 1.0 / targetSize;
+  vec3 dx = texture2D(tex, pos + vec2(px.x, 0.0)).rgb - texture2D(tex, pos - vec2(px.x, 0.0)).rgb;
+  vec3 dy = texture2D(tex, pos + vec2(0.0, px.y)).rgb - texture2D(tex, pos - vec2(0.0, px.y)).rgb;
+  float xx = dot(dx, dx);
+  float xy = dot(dx, dy);
+  float yy = dot(dy, dy);
+  if (xx + yy < 0.000001) return 0.0;
+  float angle = abs(xy) + abs(xx - yy) < 0.000000001 ? 0.0 : 0.5 * atan(2.0 * xy, xx - yy);
+  vec2 normal = vec2(cos(angle), sin(angle));
+  float here = slopeAt(tex, pos, normal, 1.0);
+  float before = slopeAt(tex, pos - normal * SIGMA / targetSize, normal, 1.0);
+  float after = slopeAt(tex, pos + normal * SIGMA / targetSize, normal, 1.0);
+  float curve = before - 2.0 * here + after;
+  if (curve >= -0.01 * here) return 0.0;
+  float offset = 0.5 * (before - after) / curve * SIGMA;
+  float coverage = 1.0 - smoothstep(0.5, 1.5, abs(offset));
+  if (coverage <= 0.0) return 0.0;
+
+  // Softness is the blur left after removing the smoothing of this scale.
+  float falloff = clamp((before + after) / (2.0 * here), 0.01, 0.99);
+  float blurred = SIGMA * SIGMA / (-2.0 * log(falloff));
+  float softness = sqrt(max(blurred - SIGMA * SIGMA * 1.1, 0.01));
+  float match = scaleMatch(softness);
+  if (match <= 0.0) return 0.0;
+
+  // A hard edge, or several close together, is much steeper in the finer image.
+  float steepest = 0.0;
+  for (int i = -6; i <= 6; i++) {
+    vec2 q = pos + normal * float(i) * 0.5 / targetSize;
+    steepest = max(steepest, slopeAt(finer, q, normal, 0.5));
+  }
+  match *= 1.0 - smoothstep(1.8, 2.6, steepest / here);
+
+  float difference = here * 2.5 * length(vec2(SIGMA, softness));
+  return coverage * match * contrastGate(difference * darkGain(texture2D(tex, pos).rgb));
+}
+void main() {
+  gl_FragColor = vec4(softEdge());
+}`;
+
+// Adds the widened edges of one scale to the halftone tone: (tone, tone * opacity).
+const EDGE_TONE_FS = `
+precision highp float;
+varying vec2 pos;
+uniform sampler2D tex;
+uniform vec2 blurStep;
+uniform float strength;
+uniform float opacity;
+void main() {
+  float sum = 0.0;
+  float total = 0.0;
+  for (int i = -8; i <= 8; i++) {
+    float t = float(i) / 8.0 * 2.5;
+    float weight = exp(-0.5 * t * t);
+    sum += texture2D(tex, pos + blurStep * t).r * weight;
+    total += weight;
+  }
+  float tone = sum / total * strength;
+  gl_FragColor = vec4(tone, tone * opacity, 0.0, 1.0);
+}`;
+
+const EDGE_HALFTONE_FS = `
+precision highp float;
+varying vec2 pos;
+uniform sampler2D lines;
+uniform sampler2D tones;
+uniform vec2 viewportSize;
+uniform float cellSize;
+uniform vec2 flip;
+const float PI = 3.14159265;
+void main() {
+  vec3 color = vec3(0.26);
+  vec3 orange = vec3(255.0, 108.0, 56.0) / 255.0;
+  // Dots on a grid turned 45 degrees grow with the tone until they merge.
+  vec2 pixel = pos * viewportSize;
+  vec2 grid = vec2(pixel.x + pixel.y, pixel.y - pixel.x) * 0.70710678 * 2.0 * PI / cellSize;
+  float screen = 0.5 - 0.25 * (cos(grid.x) + cos(grid.y));
+  vec2 at = mix(pos, 1.0 - pos, flip);
+  vec2 tone = texture2D(tones, at).rg;
+  float ink = clamp((tone.r - screen) * cellSize * 0.6 + 0.5, 0.0, 1.0) * smoothstep(0.02, 0.08, tone.r);
+  color = mix(color, orange, ink * clamp(tone.g / max(tone.r, 0.001), 0.0, 1.0));
+  // The hardest lines are brightest and ease back to the halftone's orange.
+  vec3 brightOrange = vec3(255.0, 148.0, 42.0) / 255.0;
+  vec2 line = texture2D(lines, at).rg;
+  vec3 lineColor = mix(brightOrange, orange, smoothstep(0.0, 0.35, line.g));
+  color = mix(color, lineColor, line.r * (1.0 - smoothstep(0.35, 0.95, line.g)));
+  gl_FragColor = vec4(color, 1.0);
+}`;
+
+let edgeRenderer = null;
+
+// Uses the full-screen quad already bound to attribute 0 of the context.
+function createEdgeRenderer(g) {
+  const halfFloat = g.getExtension('OES_texture_half_float');
+  const floatTargets = halfFloat && g.getExtension('OES_texture_half_float_linear')
+    && g.getExtension('EXT_color_buffer_half_float');
+  let smoothType = floatTargets ? halfFloat.HALF_FLOAT_OES : g.UNSIGNED_BYTE;
+
+  const build = (fragmentSource) => {
+    const program = g.createProgram();
+    for (const [type, code] of [[g.VERTEX_SHADER, EDGE_VS], [g.FRAGMENT_SHADER, fragmentSource]]) {
+      const shader = g.createShader(type);
+      g.shaderSource(shader, code);
+      g.compileShader(shader);
+      if (!g.getShaderParameter(shader, g.COMPILE_STATUS)) throw new Error(g.getShaderInfoLog(shader));
+      g.attachShader(program, shader);
+    }
+    g.bindAttribLocation(program, 0, 'p');
+    g.linkProgram(program);
+    if (!g.getProgramParameter(program, g.LINK_STATUS)) throw new Error(g.getProgramInfoLog(program));
+    const locations = {};
+    return { program, at: (name) => (locations[name] ??= g.getUniformLocation(program, name)) };
+  };
+  const blur = build(EDGE_BLUR_FS);
+  const findDirection = build(EDGE_DIRECTION_FS);
+  const flow = build(EDGE_FLOW_FS);
+  const measure = build(EDGE_MEASURE_FS);
+  const line = build(EDGE_LINE_FS);
+  const soft = build(EDGE_SOFT_FS);
+  const tone = build(EDGE_TONE_FS);
+  const halftone = build(EDGE_HALFTONE_FS);
+
+  const createTarget = (filter) => {
+    const texture = g.createTexture();
+    g.bindTexture(g.TEXTURE_2D, texture);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MIN_FILTER, filter);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_MAG_FILTER, filter);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_S, g.CLAMP_TO_EDGE);
+    g.texParameteri(g.TEXTURE_2D, g.TEXTURE_WRAP_T, g.CLAMP_TO_EDGE);
+    return { texture, framebuffer: g.createFramebuffer(), width: 0, height: 0 };
+  };
+  const first = createTarget(g.LINEAR);
+  const smoothed = createTarget(g.LINEAR);
+  const edges = createTarget(g.NEAREST);
+  const direction = createTarget(g.LINEAR);
+  const directionWork = createTarget(g.LINEAR);
+  let levels = [];
+  let width = 0;
+  let height = 0;
+
+  const allocate = (target, type, targetWidth = width, targetHeight = height) => {
+    target.width = targetWidth;
+    target.height = targetHeight;
+    g.bindTexture(g.TEXTURE_2D, target.texture);
+    g.texImage2D(g.TEXTURE_2D, 0, g.RGBA, targetWidth, targetHeight, 0, g.RGBA, type, null);
+    g.bindFramebuffer(g.FRAMEBUFFER, target.framebuffer);
+    g.framebufferTexture2D(g.FRAMEBUFFER, g.COLOR_ATTACHMENT0, g.TEXTURE_2D, target.texture, 0);
+    return g.checkFramebufferStatus(g.FRAMEBUFFER) === g.FRAMEBUFFER_COMPLETE;
+  };
+  const resizeTargets = (viewport) => {
+    if (width === viewport.width && height === viewport.height) return;
+    width = viewport.width;
+    height = viewport.height;
+    if (!allocate(first, smoothType)) {
+      smoothType = g.UNSIGNED_BYTE;
+      allocate(first, smoothType);
+    }
+    allocate(smoothed, smoothType);
+    allocate(edges, g.UNSIGNED_BYTE);
+    allocate(direction, smoothType);
+    allocate(directionWork, smoothType);
+    for (const level of levels) {
+      for (const target of [level.image, level.work, level.soft]) {
+        g.deleteFramebuffer(target.framebuffer);
+        g.deleteTexture(target.texture);
+      }
+    }
+    levels = [];
+    // Each level has half the resolution and twice the blur of the one before.
+    for (let scale = 1; levels.length < 8 && 2 * scale <= Math.max(4, Math.max(width, height) / 14); scale *= 2) {
+      const level = { scale, image: createTarget(g.LINEAR), work: createTarget(g.LINEAR), soft: createTarget(g.LINEAR) };
+      for (const target of [level.image, level.work, level.soft]) {
+        allocate(target, smoothType, Math.max(1, Math.round(width / scale)), Math.max(1, Math.round(height / scale)));
+      }
+      levels.push(level);
+    }
+  };
+  const pass = (shader, target, input) => {
+    g.bindFramebuffer(g.FRAMEBUFFER, target ? target.framebuffer : null);
+    g.useProgram(shader.program);
+    g.bindTexture(g.TEXTURE_2D, input);
+  };
+  const bindSecond = (texture) => {
+    g.activeTexture(g.TEXTURE1);
+    g.bindTexture(g.TEXTURE_2D, texture);
+    g.activeTexture(g.TEXTURE0);
+  };
+  const bindThird = (texture) => {
+    g.activeTexture(g.TEXTURE2);
+    g.bindTexture(g.TEXTURE_2D, texture);
+    g.activeTexture(g.TEXTURE0);
+  };
+  // Needs signed values, so it is skipped without floating-point textures.
+  const smoothAlongEdges = (sigma) => {
+    const size = Math.max(1, sigma);
+    pass(findDirection, direction, smoothed.texture);
+    g.uniform2f(findDirection.at('viewportSize'), width, height);
+    g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+    pass(blur, directionWork, direction.texture);
+    g.uniform1f(blur.at('fromSource'), 0);
+    g.uniform2f(blur.at('blurStep'), 1.7 * size / width, 0);
+    g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+    pass(blur, direction, directionWork.texture);
+    g.uniform2f(blur.at('blurStep'), 0, 1.7 * size / height);
+    g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+
+    bindSecond(direction.texture);
+    for (const [target, input] of [[first, smoothed], [smoothed, first]]) {
+      pass(flow, target, input.texture);
+      g.uniform1i(flow.at('direction'), 1);
+      g.uniform2f(flow.at('viewportSize'), width, height);
+      g.uniform1f(flow.at('stride'), 0.6 * size);
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+    }
+    bindSecond(null);
+  };
+  // Fills each level's soft target with the edges that match its scale.
+  const findSoftEdges = (sigma, sensitivity) => {
+    levels.forEach((level, index) => {
+      const previous = index ? levels[index - 1].image : smoothed;
+      const previousSigma = index ? 1 : sigma;
+      const step = Math.sqrt(Math.max(0.25, 4 - previousSigma * previousSigma));
+      g.viewport(0, 0, level.image.width, level.image.height);
+      pass(blur, level.work, previous.texture);
+      g.uniform1f(blur.at('fromSource'), 0);
+      g.uniform2f(blur.at('blurStep'), step / level.image.width, 0);
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+      pass(blur, level.image, level.work.texture);
+      g.uniform2f(blur.at('blurStep'), 0, step / level.image.height);
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+
+      bindSecond(index > 1 ? levels[index - 2].image.texture : smoothed.texture);
+      pass(soft, level.work, level.image.texture);
+      g.uniform1i(soft.at('finer'), 1);
+      g.uniform2f(soft.at('targetSize'), level.image.width, level.image.height);
+      g.uniform1f(soft.at('edgeSensitivity'), sensitivity);
+      g.uniform1f(soft.at('levelScale'), index === levels.length - 1 ? 1 : 0);
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+      bindSecond(null);
+
+      pass(tone, level.soft, level.work.texture);
+      g.uniform2f(tone.at('blurStep'), 1.7 / level.image.width, 0);
+      g.uniform1f(tone.at('strength'), 1);
+      g.uniform1f(tone.at('opacity'), 1);
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+    });
+  };
+  const addTones = (target, dotScale) => {
+    g.bindFramebuffer(g.FRAMEBUFFER, target.framebuffer);
+    g.viewport(0, 0, width, height);
+    g.clearColor(0, 0, 0, 1);
+    g.clear(g.COLOR_BUFFER_BIT);
+    g.enable(g.BLEND);
+    g.blendFunc(g.ONE, g.ONE);
+    levels.forEach((level) => {
+      pass(tone, target, level.soft.texture);
+      g.uniform2f(tone.at('blurStep'), 0, 1.7 / level.image.height);
+      // The softer the edge, the smaller and fainter its dots.
+      // Edges finer than the dots stay lines. Scaling by dot size keeps screenshots
+      // looking like the projection.
+      const size = level.scale / dotScale;
+      g.uniform1f(tone.at('strength'), 1.35 * (size < 1 ? Math.pow(size, 1.5) : Math.pow(size, -0.4)));
+      g.uniform1f(tone.at('opacity'), Math.min(0.95, Math.max(0.6, 0.95 - Math.log2(size) * 0.12)));
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+    });
+    g.disable(g.BLEND);
+  };
+
+  return {
+    draw(sourceTexture, source, crop, viewport, sensitivity) {
+      resizeTargets(viewport);
+      const longest = Math.max(width, height);
+      // Smooth by about a screen pixel: enough to steady the lines without losing
+      // detail, even when the artwork fills only part of the captured window.
+      const sourcePixel = width / (crop.w * source.width);
+      const sigma = Math.max(0.8, longest / 700, 0.8 * sourcePixel);
+      const cellSize = Math.max(4, longest / 230);
+      const lineRadius = Math.max(0.6, longest / 2400);
+      g.viewport(0, 0, width, height);
+
+      pass(blur, first, sourceTexture);
+      g.uniform4f(blur.at('crop'), crop.x, crop.y, crop.w, crop.h);
+      g.uniform2f(blur.at('sourceSize'), source.width, source.height);
+      g.uniform1f(blur.at('fromSource'), 1);
+      g.uniform2f(blur.at('blurStep'), sigma / width, 0);
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+
+      pass(blur, smoothed, first.texture);
+      g.uniform1f(blur.at('fromSource'), 0);
+      g.uniform2f(blur.at('blurStep'), 0, sigma / height);
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+
+      const directed = smoothType !== g.UNSIGNED_BYTE;
+      if (directed) smoothAlongEdges(sigma);
+
+      bindSecond(smoothed.texture);
+      bindThird(direction.texture);
+      pass(measure, edges, sourceTexture);
+      g.uniform1i(measure.at('smoothed'), 1);
+      g.uniform1i(measure.at('direction'), 2);
+      g.uniform1f(measure.at('useDirection'), directed ? 1 : 0);
+      g.uniform4f(measure.at('crop'), crop.x, crop.y, crop.w, crop.h);
+      g.uniform2f(measure.at('sourceSize'), source.width, source.height);
+      g.uniform2f(measure.at('viewportSize'), width, height);
+      g.uniform1f(measure.at('sigma'), sigma);
+      g.uniform1f(measure.at('lineRadius'), lineRadius);
+      g.uniform1f(measure.at('dotScale'), cellSize / 4);
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+      // Unbind so later passes never write to a texture still set as an input.
+      bindSecond(null);
+      bindThird(null);
+
+      findSoftEdges(sigma, sensitivity);
+
+      // The earlier targets are no longer needed, so the remaining passes reuse them.
+      g.viewport(0, 0, width, height);
+      pass(line, smoothed, edges.texture);
+      g.uniform2f(line.at('viewportSize'), width, height);
+      g.uniform1f(line.at('edgeSensitivity'), sensitivity);
+      g.uniform1f(line.at('traceStep'), Math.max(1, longest / 900));
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+
+      addTones(first, cellSize / 4);
+      bindSecond(first.texture);
+      pass(halftone, null, smoothed.texture);
+      g.viewport(viewport.x, viewport.y, width, height);
+      g.uniform1i(halftone.at('tones'), 1);
+      g.uniform2f(halftone.at('viewportSize'), width, height);
+      g.uniform1f(halftone.at('cellSize'), cellSize);
+      g.uniform2f(halftone.at('flip'), crop.flipX ? 1 : 0, crop.flipY ? 1 : 0);
+      g.drawArrays(g.TRIANGLE_STRIP, 0, 4);
+      bindSecond(null);
+      g.bindTexture(g.TEXTURE_2D, sourceTexture);
+    },
+  };
+}
+
+const FULL_CROP = { x: 0, y: 0, w: 1, h: 1 };
+let settings = {
+  levels: 6,
+  brightness: 10,
+  contrast: 1.43,
+  posterize: true,
+  grayscaleCheck: false,
+  captureType: 'window',
+  captureWindowName: '',
+  crop: FULL_CROP,
+  showQuickFilterButtons: true,
+  valueWarnings: false,
+  darkThreshold: 2,
+  lightThreshold: 97,
+  thresholdCheck: false,
+  thresholdLevel: 128,
+  edgeDetection: false,
+  edgeSensitivity: 35,
+  warmCool: false,
+  saturationWarnings: false,
+  saturationThreshold: 85,
+  saturationBrightnessThreshold: 10,
+};
+let projectionAspectRatio = null;
+const video = document.createElement('video');
+video.muted = true;
+let loadedImage = null;
+const MAX_ZOOM = 16;
+// How an opened image is shown. Zoom 1 fits the window; x and y are the point of
+// the original image at the center of the view, from 0 to 1.
+let imageView = { zoom: 1, x: 0.5, y: 0.5, flipX: false, flipY: false };
+let panTool = false;
+let sourceRequest = 0;
+let textureSource = null;
+let textureWidth = 0;
+let textureHeight = 0;
+let videoFrameDirty = true;
+let lastVideoFrameTime = 0;
+let projectionDirty = true;
+let projectionHasSource = false;
+let comparing = false;
+const ORIGINAL_VIEW = {
+  posterize: false, grayscaleCheck: false, edgeDetection: false, valueWarnings: false,
+  saturationWarnings: false, warmCool: false, thresholdCheck: false,
+};
+
+function watchVideoFrames(stream) {
+  videoFrameDirty = true;
+  lastVideoFrameTime = performance.now();
+  if (typeof video.requestVideoFrameCallback !== 'function') return;
+  const onFrame = () => {
+    if (video.srcObject !== stream) return;
+    videoFrameDirty = true;
+    lastVideoFrameTime = performance.now();
+    video.requestVideoFrameCallback(onFrame);
+  };
+  video.requestVideoFrameCallback(onFrame);
+}
+const captureError = document.getElementById('capture-error');
+let messageTimeout = null;
+// Errors stay a little longer than confirmations; both clear themselves.
+function showMessage(text, { error = true } = {}) {
+  if (messageTimeout) clearTimeout(messageTimeout);
+  captureError.textContent = text;
+  captureError.classList.toggle('info', !error);
+  captureError.hidden = false;
+  messageTimeout = setTimeout(() => { captureError.hidden = true; }, error ? 6000 : 2000);
+}
+const imageControls = document.getElementById('image-controls');
+const zoomInButton = document.getElementById('zoom-in');
+const zoomOutButton = document.getElementById('zoom-out');
+const zoomLevel = document.getElementById('zoom-level');
+const panToggle = document.getElementById('pan-toggle');
+const flipHorizontalButton = document.getElementById('flip-horizontal');
+const flipVerticalButton = document.getElementById('flip-vertical');
+const resetViewButton = document.getElementById('reset-view');
+const windowSelectionPrompt = document.getElementById('window-selection-prompt');
+const discardImageButton = document.getElementById('discard-image');
+let updateAvailable = false;
+const quickAccess = document.querySelector('.quick-access');
+const quickAccessToggle = document.getElementById('quick-access-toggle');
+const quickFilterControls = document.getElementById('quick-filter-controls');
+const quickTooltip = document.getElementById('quick-tooltip');
+const grayscaleToggle = document.getElementById('grayscale-toggle');
+const posterizeToggle = document.getElementById('posterize-toggle');
+const valueWarningsToggle = document.getElementById('value-warnings-toggle');
+const saturationWarningsToggle = document.getElementById('saturation-warnings-toggle');
+const edgeDetectionToggle = document.getElementById('edge-detection-toggle');
+const warmCoolToggle = document.getElementById('warm-cool-toggle');
+const thresholdToggle = document.getElementById('threshold-toggle');
+const thresholdLegend = document.getElementById('threshold-legend');
+const thresholdSlider = document.getElementById('threshold-slider');
+const saturationLegend = document.getElementById('saturation-legend');
+const warmCoolLegend = document.getElementById('warm-cool-legend');
+const fewerValues = document.getElementById('fewer-values');
+const valueCount = document.getElementById('value-count');
+const moreValues = document.getElementById('more-values');
+let tooltipTarget = null;
+
+function hideQuickTooltip() {
+  if (tooltipTarget) tooltipTarget.removeAttribute('aria-describedby');
+  tooltipTarget = null;
+  quickTooltip.hidden = true;
+}
+
+function positionQuickTooltip() {
+  const bounds = tooltipTarget.getBoundingClientRect();
+  const onLeft = imageControls.contains(tooltipTarget);
+  const available = onLeft ? innerWidth - bounds.right : bounds.left;
+  quickTooltip.style.maxWidth = `${Math.max(0, Math.min(220, available - 12))}px`;
+  quickTooltip.style.maxHeight = 'none';
+  let fontSize = 11;
+  quickTooltip.style.fontSize = `${fontSize}px`;
+  let tooltipBounds = quickTooltip.getBoundingClientRect();
+  while (tooltipBounds.height > innerHeight - 8 && fontSize > 8) {
+    quickTooltip.style.fontSize = `${--fontSize}px`;
+    tooltipBounds = quickTooltip.getBoundingClientRect();
+  }
+  quickTooltip.style.maxHeight = `${Math.max(0, innerHeight - 8)}px`;
+  tooltipBounds = quickTooltip.getBoundingClientRect();
+  quickTooltip.style.left = `${onLeft ? bounds.right + 6 : bounds.left - tooltipBounds.width - 6}px`;
+  quickTooltip.style.top = `${Math.max(4, Math.min(bounds.top + (bounds.height - tooltipBounds.height) / 2, innerHeight - tooltipBounds.height - 4))}px`;
+}
+
+function showQuickTooltip(target) {
+  hideQuickTooltip();
+  tooltipTarget = target;
+  target.setAttribute('aria-describedby', 'quick-tooltip');
+  quickTooltip.textContent = target.dataset.tooltip;
+  quickTooltip.hidden = false;
+  positionQuickTooltip();
+}
+
+document.querySelectorAll('.quick-access [title], .image-controls [title], #open-settings[title], #open-image-control[title], #save-screenshot[title]').forEach((target) => {
+  target.dataset.tooltip = target.title;
+  target.removeAttribute('title');
+  target.addEventListener('mouseenter', () => showQuickTooltip(target));
+  target.addEventListener('mouseleave', () => {
+    if (tooltipTarget === target) hideQuickTooltip();
+  });
+  target.addEventListener('focus', () => showQuickTooltip(target));
+  target.addEventListener('blur', () => {
+    if (tooltipTarget === target) hideQuickTooltip();
+  });
+});
+quickFilterControls.addEventListener('scroll', () => {
+  if (!tooltipTarget) return;
+  if (quickFilterControls.contains(tooltipTarget)) {
+    const targetBounds = tooltipTarget.getBoundingClientRect();
+    const viewportBounds = quickFilterControls.getBoundingClientRect();
+    if (targetBounds.bottom <= viewportBounds.top || targetBounds.top >= viewportBounds.bottom) {
+      hideQuickTooltip();
+      return;
+    }
+  }
+  positionQuickTooltip();
+});
+addEventListener('resize', hideQuickTooltip);
+
+function showWindowSelectionPrompt() {
+  windowSelectionPrompt.hidden = updateAvailable;
+  captureError.hidden = true;
+}
+
+async function startStream() {
+  const request = ++sourceRequest;
+  loadedImage = null;
+  textureSource = null;
+  discardImageButton.hidden = true;
+  updateImageControls();
+  if (video.srcObject) {
+    video.srcObject.getTracks().forEach((t) => t.stop());
+    video.srcObject = null;
+  }
+  if (!settings.captureWindowName) {
+    showWindowSelectionPrompt();
+    return;
+  }
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getDisplayMedia({
+      video: { frameRate: 30, cursor: 'never' },
+      audio: false,
+    });
+    if (request !== sourceRequest) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    const track = stream.getVideoTracks()[0];
+    if (!track) throw new Error('Capture source returned no video track.');
+    video.srcObject = stream;
+    track.addEventListener('ended', () => {
+      if (video.srcObject !== stream) return;
+      showWindowSelectionPrompt();
+    });
+    await video.play();
+    if (request !== sourceRequest) return;
+    watchVideoFrames(stream);
+    windowSelectionPrompt.hidden = true;
+    captureError.hidden = true;
+  } catch (error) {
+    if (stream) {
+      stream.getTracks().forEach((t) => t.stop());
+      if (video.srcObject === stream) video.srcObject = null;
+    }
+    if (request !== sourceRequest) return;
+    console.error('Failed to start window capture:', error);
+    showWindowSelectionPrompt();
+  }
+}
+
+function getProjectionSource() {
+  if (loadedImage) return { element: loadedImage, width: loadedImage.naturalWidth, height: loadedImage.naturalHeight };
+  const track = video.srcObject && video.srcObject.getVideoTracks()[0];
+  if (track && track.readyState === 'live' && video.readyState >= 2) {
+    return { element: video, width: video.videoWidth, height: video.videoHeight };
+  }
+  return null;
+}
+
+function getSourceCrop() {
+  return loadedImage ? FULL_CROP : settings.crop;
+}
+
+async function openImage(file) {
+  const request = ++sourceRequest;
+  const url = URL.createObjectURL(file);
+  try {
+    const image = new Image();
+    await new Promise((resolve, reject) => {
+      image.onload = resolve;
+      image.onerror = () => reject(new Error('Could not open this image.'));
+      image.src = url;
+    });
+    if (request !== sourceRequest) return;
+    if (!image.naturalWidth || !image.naturalHeight) throw new Error('Image dimensions not available.');
+    const maxSize = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    if (image.naturalWidth > maxSize || image.naturalHeight > maxSize) {
+      throw new Error(`Image is too large to display (maximum ${maxSize} pixels per side).`);
+    }
+    if (video.srcObject) {
+      video.srcObject.getTracks().forEach((t) => t.stop());
+      video.srcObject = null;
+    }
+    loadedImage = image;
+    resetImageView();
+    discardImageButton.hidden = false;
+    windowSelectionPrompt.hidden = true;
+    captureError.hidden = true;
+  } catch (error) {
+    if (request === sourceRequest) throw error;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+function resize() {
+  const dpr = window.devicePixelRatio || 1;
+  canvas.width = Math.max(1, Math.round(innerWidth * dpr));
+  canvas.height = Math.max(1, Math.round(innerHeight * dpr));
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  projectionDirty = true;
+}
+
+function fitSize(source) {
+  const canvasAspect = canvas.width / canvas.height;
+  const crop = getSourceCrop();
+  const videoAspect = (source.width * crop.w) / (source.height * crop.h);
+  return videoAspect > canvasAspect
+    ? { width: canvas.width, height: Math.max(1, Math.round(canvas.width / videoAspect)) }
+    : { width: Math.max(1, Math.round(canvas.height * videoAspect)), height: canvas.height };
+}
+
+// A zoomed image grows into any empty space around it before it is cut off.
+function fitViewport(source) {
+  const fit = fitSize(source);
+  const zoom = loadedImage ? imageView.zoom : 1;
+  const width = Math.min(canvas.width, Math.round(fit.width * zoom));
+  const height = Math.min(canvas.height, Math.round(fit.height * zoom));
+  const viewport = {
+    x: Math.floor((canvas.width - width) / 2),
+    y: Math.floor((canvas.height - height) / 2),
+    width,
+    height,
+  };
+  gl.viewport(viewport.x, viewport.y, width, height);
+  return viewport;
+}
+
+// The visible part of the source, kept inside the image, and how it is flipped.
+function getViewCrop(source) {
+  if (!loadedImage) return getSourceCrop();
+  const fit = fitSize(source);
+  const w = Math.min(1, canvas.width / (fit.width * imageView.zoom));
+  const h = Math.min(1, canvas.height / (fit.height * imageView.zoom));
+  return {
+    x: Math.min(Math.max(imageView.x - w / 2, 0), 1 - w),
+    y: Math.min(Math.max(imageView.y - h / 2, 0), 1 - h),
+    w,
+    h,
+    flipX: imageView.flipX,
+    flipY: imageView.flipY,
+  };
+}
+
+// A flipped axis is read backwards, from the far side of the crop.
+function cropUniform(crop) {
+  return [
+    crop.flipX ? crop.x + crop.w : crop.x,
+    crop.flipY ? crop.y + crop.h : crop.y,
+    crop.flipX ? -crop.w : crop.w,
+    crop.flipY ? -crop.h : crop.h,
+  ];
+}
+
+function updateImageControls() {
+  const { zoom, flipX, flipY } = imageView;
+  const zoomed = Boolean(loadedImage) && zoom > 1;
+  const percent = `${Math.round(zoom * 100)}%`;
+  imageControls.hidden = !loadedImage;
+  zoomLevel.textContent = percent;
+  zoomLevel.setAttribute('aria-label', `Zoom: ${percent}`);
+  zoomInButton.disabled = zoom >= MAX_ZOOM;
+  zoomOutButton.disabled = zoom <= 1;
+  panToggle.disabled = !zoomed;
+  panToggle.setAttribute('aria-pressed', String(panTool));
+  flipHorizontalButton.setAttribute('aria-pressed', String(flipX));
+  flipVerticalButton.setAttribute('aria-pressed', String(flipY));
+  resetViewButton.disabled = !zoomed && !flipX && !flipY;
+  canvas.classList.toggle('can-pan', zoomed && panTool);
+  projectionDirty = true;
+}
+
+function resetImageView() {
+  imageView = { zoom: 1, x: 0.5, y: 0.5, flipX: false, flipY: false };
+  panTool = false;
+  updateImageControls();
+}
+
+// Moves the view so that the image point (x, y) appears at the canvas position
+// (left, top), both in canvas pixels from the top left.
+function placeImagePoint(source, x, y, left, top) {
+  const viewport = fitViewport(source);
+  const [, , w, h] = cropUniform(getViewCrop(source));
+  imageView.x = x + (0.5 - (left - viewport.x) / viewport.width) * w;
+  imageView.y = y + (0.5 - (top - viewport.y) / viewport.height) * h;
+  // Store the position after it is kept inside the image, so that dragging past
+  // an edge does not have to be undone before the view moves back.
+  const crop = getViewCrop(source);
+  imageView.x = crop.x + crop.w / 2;
+  imageView.y = crop.y + crop.h / 2;
+}
+
+function imagePointAt(source, left, top) {
+  const viewport = fitViewport(source);
+  const [x, y, w, h] = cropUniform(getViewCrop(source));
+  return {
+    x: x + (left - viewport.x) / viewport.width * w,
+    y: y + (top - viewport.y) / viewport.height * h,
+  };
+}
+
+// Zooms while keeping the image point at the given canvas position in place.
+function zoomImage(factor, left = canvas.width / 2, top = canvas.height / 2) {
+  if (!loadedImage) return;
+  const source = getProjectionSource();
+  const point = imagePointAt(source, left, top);
+  const zoom = Math.min(MAX_ZOOM, Math.max(1, imageView.zoom * factor));
+  imageView.zoom = zoom < 1.001 ? 1 : zoom;
+  placeImagePoint(source, point.x, point.y, left, top);
+  updateImageControls();
+}
+
+function panImage(dx, dy) {
+  if (!loadedImage) return;
+  const source = getProjectionSource();
+  const point = imagePointAt(source, 0, 0);
+  placeImagePoint(source, point.x, point.y, dx, dy);
+  projectionDirty = true;
+}
+
+function updateProjectionAspectRatio(source) {
+  if (!source.width || !source.height) return;
+  const crop = getSourceCrop();
+  const ratio = (source.width * crop.w) / (source.height * crop.h);
+  if (!Number.isFinite(ratio) || ratio <= 0 || ratio === projectionAspectRatio) return;
+  projectionAspectRatio = ratio;
+  window.api.setProjectionAspectRatio(ratio).catch((error) => {
+    console.error('Failed to fit the projection to the cropped source:', error);
+    showMessage('Could not fit the projection to the capture area.');
+  });
+}
+
+addEventListener('resize', resize);
+resize();
+
+function drawProjection() {
+  const source = getProjectionSource();
+  if (!source || !source.width || !source.height) {
+    if (projectionDirty || projectionHasSource) gl.clear(gl.COLOR_BUFFER_BIT);
+    if (projectionHasSource) {
+      gl.bindTexture(gl.TEXTURE_2D, tex);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+      textureSource = null;
+      textureWidth = 1;
+      textureHeight = 1;
+    }
+    projectionDirty = false;
+    projectionHasSource = false;
+    return;
+  }
+  const changed = textureSource !== source.element || textureWidth !== source.width || textureHeight !== source.height;
+  const videoNeedsUpload = source.element === video && (videoFrameDirty
+    || typeof video.requestVideoFrameCallback !== 'function'
+    || performance.now() - lastVideoFrameTime > 1000);
+  if (!changed && !videoNeedsUpload && !projectionDirty && projectionHasSource) return;
+  gl.clear(gl.COLOR_BUFFER_BIT);
+  projectionDirty = false;
+  projectionHasSource = true;
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  if (changed || videoNeedsUpload) {
+    if (textureWidth === source.width && textureHeight === source.height) {
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, source.element);
+    } else {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, source.element);
+      textureWidth = source.width;
+      textureHeight = source.height;
+    }
+    textureSource = source.element;
+    if (source.element === video) videoFrameDirty = false;
+  }
+  updateProjectionAspectRatio(source);
+  // While Space is held the original colors are shown instead of the active check.
+  const view = comparing ? { ...settings, ...ORIGINAL_VIEW } : settings;
+  const viewport = fitViewport(source);
+  const crop = getViewCrop(source);
+  if (view.edgeDetection) {
+    if (!edgeRenderer) edgeRenderer = createEdgeRenderer(gl);
+    edgeRenderer.draw(tex, source, crop, viewport, view.edgeSensitivity);
+    gl.useProgram(prog);
+    return;
+  }
+  gl.uniform4f(U.crop, ...cropUniform(crop));
+  gl.uniform1f(U.levels, view.levels);
+  gl.uniform1f(U.bright, view.brightness);
+  gl.uniform1f(U.contrast, view.contrast);
+  gl.uniform1f(U.posterize, view.posterize ? 1 : 0);
+  gl.uniform1f(U.grayscaleCheck, view.grayscaleCheck ? 1 : 0);
+  gl.uniform1f(U.valueWarnings, view.valueWarnings ? 1 : 0);
+  gl.uniform1f(U.darkThreshold, view.darkThreshold / 100);
+  gl.uniform1f(U.lightThreshold, view.lightThreshold / 100);
+  gl.uniform1f(U.saturationWarnings, view.saturationWarnings ? 1 : 0);
+  gl.uniform1f(U.saturationBrightnessThreshold, view.saturationBrightnessThreshold / 100);
+  gl.uniform1f(U.warmCool, view.warmCool ? 1 : 0);
+  gl.uniform1f(U.thresholdCheck, view.thresholdCheck ? 1 : 0);
+  gl.uniform1f(U.thresholdLevel, view.thresholdLevel);
+  gl.uniform1f(U.pixelRatio, window.devicePixelRatio || 1);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+}
+
+function frame() {
+  drawProjection();
+  requestAnimationFrame(frame);
+}
+
+async function saveScreenshot() {
+  const source = getProjectionSource();
+  if (!source) {
+    throw new Error('Choose an active capture window or open an image before taking a screenshot.');
+  }
+  if (!source.width || !source.height) {
+    throw new Error('Source dimensions not available.');
+  }
+
+  const fullCanvas = document.createElement('canvas');
+  // An image is copied as it is shown: only the visible part, at its own resolution.
+  const crop = getViewCrop(source);
+  fullCanvas.width = loadedImage ? Math.max(1, Math.round(source.width * crop.w)) : source.width;
+  fullCanvas.height = loadedImage ? Math.max(1, Math.round(source.height * crop.h)) : source.height;
+  const fullGl = fullCanvas.getContext('webgl', { antialias: false, alpha: false });
+  if (!fullGl) throw new Error('Could not initialize WebGL for full-resolution screenshot.');
+
+  try {
+    const prog = fullGl.createProgram();
+    const vs = fullGl.createShader(fullGl.VERTEX_SHADER);
+    fullGl.shaderSource(vs, VS);
+    fullGl.compileShader(vs);
+    if (!fullGl.getShaderParameter(vs, fullGl.COMPILE_STATUS)) {
+      throw new Error('Vertex shader compilation failed.');
+    }
+
+    const fs = fullGl.createShader(fullGl.FRAGMENT_SHADER);
+    fullGl.shaderSource(fs, FS);
+    fullGl.compileShader(fs);
+    if (!fullGl.getShaderParameter(fs, fullGl.COMPILE_STATUS)) {
+      throw new Error('Fragment shader compilation failed.');
+    }
+
+    fullGl.attachShader(prog, vs);
+    fullGl.attachShader(prog, fs);
+    fullGl.linkProgram(prog);
+    fullGl.useProgram(prog);
+
+    const buf = fullGl.createBuffer();
+    fullGl.bindBuffer(fullGl.ARRAY_BUFFER, buf);
+    fullGl.bufferData(fullGl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), fullGl.STATIC_DRAW);
+
+    const p = fullGl.getAttribLocation(prog, 'p');
+    fullGl.enableVertexAttribArray(p);
+    fullGl.vertexAttribPointer(p, 2, fullGl.FLOAT, false, 0, 0);
+
+    const tex = fullGl.createTexture();
+    fullGl.bindTexture(fullGl.TEXTURE_2D, tex);
+    fullGl.texParameteri(fullGl.TEXTURE_2D, fullGl.TEXTURE_MIN_FILTER, fullGl.LINEAR);
+    fullGl.texParameteri(fullGl.TEXTURE_2D, fullGl.TEXTURE_MAG_FILTER, fullGl.LINEAR);
+    fullGl.texParameteri(fullGl.TEXTURE_2D, fullGl.TEXTURE_WRAP_S, fullGl.CLAMP_TO_EDGE);
+    fullGl.texParameteri(fullGl.TEXTURE_2D, fullGl.TEXTURE_WRAP_T, fullGl.CLAMP_TO_EDGE);
+    fullGl.texImage2D(fullGl.TEXTURE_2D, 0, fullGl.RGBA, fullGl.RGBA, fullGl.UNSIGNED_BYTE, source.element);
+
+    const U = {
+      tex: fullGl.getUniformLocation(prog, 'tex'),
+      crop: fullGl.getUniformLocation(prog, 'crop'),
+      levels: fullGl.getUniformLocation(prog, 'levels'),
+      bright: fullGl.getUniformLocation(prog, 'bright'),
+      contrast: fullGl.getUniformLocation(prog, 'contrast'),
+      posterize: fullGl.getUniformLocation(prog, 'posterize'),
+      grayscaleCheck: fullGl.getUniformLocation(prog, 'grayscaleCheck'),
+      valueWarnings: fullGl.getUniformLocation(prog, 'valueWarnings'),
+      darkThreshold: fullGl.getUniformLocation(prog, 'darkThreshold'),
+      lightThreshold: fullGl.getUniformLocation(prog, 'lightThreshold'),
+      saturationWarnings: fullGl.getUniformLocation(prog, 'saturationWarnings'),
+      saturationBrightnessThreshold: fullGl.getUniformLocation(prog, 'saturationBrightnessThreshold'),
+      warmCool: fullGl.getUniformLocation(prog, 'warmCool'),
+      thresholdCheck: fullGl.getUniformLocation(prog, 'thresholdCheck'),
+      thresholdLevel: fullGl.getUniformLocation(prog, 'thresholdLevel'),
+      pixelRatio: fullGl.getUniformLocation(prog, 'pixelRatio'),
+    };
+
+    fullGl.uniform1i(U.tex, 0);
+    fullGl.uniform4f(U.crop, ...cropUniform(crop));
+    fullGl.uniform1f(U.levels, settings.levels);
+    fullGl.uniform1f(U.bright, settings.brightness);
+    fullGl.uniform1f(U.contrast, settings.contrast);
+    fullGl.uniform1f(U.posterize, settings.posterize ? 1 : 0);
+    fullGl.uniform1f(U.grayscaleCheck, settings.grayscaleCheck ? 1 : 0);
+    fullGl.uniform1f(U.valueWarnings, settings.valueWarnings ? 1 : 0);
+    fullGl.uniform1f(U.darkThreshold, settings.darkThreshold / 100);
+    fullGl.uniform1f(U.lightThreshold, settings.lightThreshold / 100);
+    fullGl.uniform1f(U.saturationWarnings, settings.saturationWarnings ? 1 : 0);
+    fullGl.uniform1f(U.saturationBrightnessThreshold, settings.saturationBrightnessThreshold / 100);
+    fullGl.uniform1f(U.warmCool, settings.warmCool ? 1 : 0);
+    fullGl.uniform1f(U.thresholdCheck, settings.thresholdCheck ? 1 : 0);
+    fullGl.uniform1f(U.thresholdLevel, settings.thresholdLevel);
+    fullGl.uniform1f(U.pixelRatio, 1);
+
+    fullGl.viewport(0, 0, fullCanvas.width, fullCanvas.height);
+    fullGl.clearColor(0, 0, 0, 1);
+    fullGl.clear(fullGl.COLOR_BUFFER_BIT);
+    if (settings.edgeDetection) {
+      createEdgeRenderer(fullGl).draw(tex, source, crop,
+        { x: 0, y: 0, width: fullCanvas.width, height: fullCanvas.height }, settings.edgeSensitivity);
+    } else {
+      fullGl.drawArrays(fullGl.TRIANGLE_STRIP, 0, 4);
+    }
+
+    const blob = await new Promise((resolve, reject) => {
+      fullCanvas.toBlob((image) => {
+        if (image) resolve(image);
+        else reject(new Error('Could not create the screenshot image.'));
+      }, 'image/png');
+    });
+    await window.api.copyScreenshotToClipboard(new Uint8Array(await blob.arrayBuffer()));
+  } finally {
+    const extension = fullGl.getExtension('WEBGL_lose_context');
+    if (extension) extension.loseContext();
+    fullCanvas.width = 0;
+    fullCanvas.height = 0;
+  }
+}
+
+// Checks in column order, for the view label and the number keys.
+const CHECK_VIEWS = [
+  ['posterize', 'Posterize'],
+  ['grayscaleCheck', 'Grayscale'],
+  ['edgeDetection', 'Edge view'],
+  ['valueWarnings', 'Value warnings'],
+  ['saturationWarnings', 'Saturation warnings'],
+  ['warmCool', 'Warm/cool map'],
+  ['thresholdCheck', 'Threshold check'],
+];
+const viewLabel = document.getElementById('view-label');
+let viewLabelTimeout = null;
+function activeCheck(s) {
+  const active = CHECK_VIEWS.find(([key]) => s[key]);
+  return active ? active[0] : null;
+}
+function showViewLabel(text, duration = 1500) {
+  if (viewLabelTimeout) clearTimeout(viewLabelTimeout);
+  viewLabelTimeout = null;
+  viewLabel.textContent = text;
+  viewLabel.classList.toggle('raised', !comparing
+    && [saturationLegend, warmCoolLegend, thresholdLegend].some((legend) => !legend.hidden));
+  viewLabel.classList.add('visible');
+  if (duration) viewLabelTimeout = setTimeout(() => viewLabel.classList.remove('visible'), duration);
+}
+function hideViewLabel() {
+  if (viewLabelTimeout) clearTimeout(viewLabelTimeout);
+  viewLabelTimeout = null;
+  viewLabel.classList.remove('visible');
+}
+function applySettings(s) {
+  projectionDirty = true;
+  if (s.showQuickFilterButtons && !settings.showQuickFilterButtons) quickFilterControls.scrollTop = 0;
+  settings = s;
+  quickAccess.classList.toggle('collapsed', !s.showQuickFilterButtons);
+  quickFilterControls.inert = !s.showQuickFilterButtons;
+  quickAccessToggle.setAttribute('aria-expanded', String(s.showQuickFilterButtons));
+  const quickAccessLabel = s.showQuickFilterButtons ? 'Hide quick controls' : 'Show quick controls';
+  quickAccessToggle.setAttribute('aria-label', quickAccessLabel);
+  quickAccessToggle.dataset.tooltip = quickAccessLabel;
+  grayscaleToggle.setAttribute('aria-pressed', String(Boolean(s.grayscaleCheck)));
+  posterizeToggle.setAttribute('aria-pressed', String(s.posterize));
+  valueWarningsToggle.setAttribute('aria-pressed', String(s.valueWarnings));
+  saturationWarningsToggle.setAttribute('aria-pressed', String(s.saturationWarnings));
+  edgeDetectionToggle.setAttribute('aria-pressed', String(s.edgeDetection));
+  warmCoolToggle.setAttribute('aria-pressed', String(s.warmCool));
+  thresholdToggle.setAttribute('aria-pressed', String(s.thresholdCheck));
+  thresholdLegend.hidden = !s.thresholdCheck;
+  thresholdSlider.value = s.thresholdLevel;
+  thresholdSlider.setAttribute('aria-valuetext', `${s.thresholdLevel} of 255`);
+  saturationLegend.hidden = !s.saturationWarnings || s.edgeDetection || s.warmCool;
+  warmCoolLegend.hidden = !s.warmCool || s.edgeDetection;
+  valueCount.textContent = String(s.levels - 2);
+  valueCount.setAttribute('aria-label', `Gray values: ${s.levels - 2}${s.posterize ? '' : ' (posterize off)'}`);
+  valueCount.classList.toggle('disabled', !s.posterize);
+  fewerValues.disabled = !s.posterize || s.levels <= 2;
+  moreValues.disabled = !s.posterize || s.levels >= 10;
+  for (const control of [moreValues, valueCount, fewerValues]) control.hidden = !s.posterize;
+}
+window.api.onSettings((s) => {
+  const previous = activeCheck(settings);
+  applySettings(s);
+  const next = activeCheck(s);
+  if (next !== previous && !comparing) {
+    showViewLabel(next ? CHECK_VIEWS.find(([key]) => key === next)[1] : 'Original colors');
+  }
+});
+window.api.onCaptureTargetChanged(startStream);
+
+// Setup update notification handlers
+const updateNotification = document.getElementById('update-notification');
+window.api.onUpdateAvailable(({ version }) => {
+  updateAvailable = true;
+  windowSelectionPrompt.hidden = true;
+  const content = document.createElement('div');
+  content.id = 'update-notification-content';
+  const title = document.createElement('div');
+  title.id = 'update-notification-title';
+  title.textContent = 'Update Available';
+  const status = document.createElement('div');
+  status.id = 'update-notification-status';
+  status.textContent = `ValueScale ${version} is available on GitHub.`;
+  content.append(title, status);
+  const buttons = document.createElement('div');
+  buttons.id = 'update-notification-buttons';
+  
+  const installBtn = document.createElement('button');
+  installBtn.id = 'install-update-btn';
+  installBtn.textContent = 'Open GitHub';
+  installBtn.addEventListener('click', async () => {
+    installBtn.disabled = true;
+    try {
+      await window.api.openUpdatePage();
+    } catch (error) {
+      console.error('Failed to open the update page:', error);
+      status.textContent = 'Could not open GitHub. Please try again.';
+    } finally {
+      installBtn.disabled = false;
+    }
+  });
+  
+  const dismissBtn = document.createElement('button');
+  dismissBtn.id = 'dismiss-update-btn';
+  dismissBtn.textContent = 'Later';
+  dismissBtn.addEventListener('click', () => {
+    updateAvailable = false;
+    updateNotification.hidden = true;
+    if (!getProjectionSource()) showWindowSelectionPrompt();
+  });
+  
+  buttons.appendChild(installBtn);
+  buttons.appendChild(dismissBtn);
+  content.appendChild(buttons);
+  
+  updateNotification.textContent = '';
+  updateNotification.appendChild(content);
+  updateNotification.hidden = false;
+});
+
+gl.clearColor(0, 0, 0, 1);
+window.api.getSettings()
+  .then((s) => { applySettings(s); return startStream(); })
+  .then(() => requestAnimationFrame(frame))
+  .catch((error) => {
+    console.error('Failed to load settings:', error);
+    showMessage('Could not load app settings.');
+  });
+
+let dragging = false;
+let panFrom = null;
+function endPointerDrag() {
+  if (dragging) window.api.dragEnd();
+  dragging = false;
+  panFrom = null;
+  canvas.classList.remove('panning');
+}
+canvas.addEventListener('pointerdown', (e) => {
+  const canPan = loadedImage && imageView.zoom > 1;
+  if (canPan && (e.button === 1 || (e.button === 0 && panTool))) {
+    e.preventDefault();
+    panFrom = { x: e.clientX, y: e.clientY };
+    canvas.classList.add('panning');
+    canvas.setPointerCapture(e.pointerId);
+    return;
+  }
+  if (e.button !== 0) return;
+  dragging = true;
+  canvas.setPointerCapture(e.pointerId);
+  window.api.dragStart({ x: e.screenX, y: e.screenY });
+});
+canvas.addEventListener('pointermove', (e) => {
+  if (panFrom) {
+    const dpr = window.devicePixelRatio || 1;
+    panImage((e.clientX - panFrom.x) * dpr, (e.clientY - panFrom.y) * dpr);
+    panFrom = { x: e.clientX, y: e.clientY };
+  } else if (dragging) {
+    window.api.dragMove({ x: e.screenX, y: e.screenY });
+  }
+});
+canvas.addEventListener('pointerup', endPointerDrag);
+canvas.addEventListener('pointercancel', endPointerDrag);
+canvas.addEventListener('wheel', (e) => {
+  if (!loadedImage) return;
+  e.preventDefault();
+  const dpr = window.devicePixelRatio || 1;
+  zoomImage(Math.exp(-e.deltaY * 0.0018), e.clientX * dpr, e.clientY * dpr);
+}, { passive: false });
+for (const [button, action] of [
+  [zoomInButton, () => zoomImage(1.25)],
+  [zoomOutButton, () => zoomImage(1 / 1.25)],
+  [panToggle, () => { panTool = !panTool; }],
+  [flipHorizontalButton, () => { imageView.flipX = !imageView.flipX; }],
+  [flipVerticalButton, () => { imageView.flipY = !imageView.flipY; }],
+  [resetViewButton, resetImageView],
+]) {
+  button.addEventListener('click', () => {
+    hideQuickTooltip();
+    action();
+    updateImageControls();
+  });
+}
+addEventListener('contextmenu', (e) => e.preventDefault());
+quickAccessToggle.addEventListener('click', async () => {
+  hideQuickTooltip();
+  quickAccessToggle.disabled = true;
+  captureError.hidden = true;
+  try {
+    await window.api.setQuickFilterButtons(!settings.showQuickFilterButtons);
+  } catch (error) {
+    console.error('Failed to update quick controls:', error);
+    showMessage('Could not update quick controls.');
+  } finally {
+    quickAccessToggle.disabled = false;
+  }
+});
+for (const [button, action] of [
+  [posterizeToggle, 'posterize'],
+  [grayscaleToggle, 'grayscaleCheck'],
+  [fewerValues, 'fewer'],
+  [moreValues, 'more'],
+  [valueWarningsToggle, 'valueWarnings'],
+  [saturationWarningsToggle, 'saturationWarnings'],
+  [edgeDetectionToggle, 'edgeDetection'],
+  [warmCoolToggle, 'warmCool'],
+  [thresholdToggle, 'thresholdCheck'],
+]) {
+  button.addEventListener('click', () => {
+    window.api.adjustFilter(action).catch((error) => {
+      console.error('Failed to adjust filter:', error);
+      showMessage('Could not update the projection settings.');
+    });
+  });
+}
+thresholdSlider.addEventListener('input', () => {
+  window.api.setWarningSettings({ thresholdLevel: Number(thresholdSlider.value) }).catch((error) => {
+    console.error('Failed to update threshold:', error);
+    showMessage('Could not update the threshold.');
+    thresholdSlider.value = settings.thresholdLevel;
+  });
+});
+document.getElementById('open-settings').addEventListener('click', () => window.api.openPanel());
+const screenshotButton = document.getElementById('save-screenshot');
+screenshotButton.addEventListener('click', async () => {
+  hideQuickTooltip();
+  screenshotButton.disabled = true;
+  captureError.hidden = true;
+  try {
+    await saveScreenshot();
+    showMessage('Screenshot copied to clipboard', { error: false });
+  } catch (error) {
+    console.error('Failed to take screenshot:', error);
+    showMessage(error.message || 'Could not take the screenshot.');
+  } finally {
+    screenshotButton.disabled = false;
+  }
+});
+document.getElementById('minimize').addEventListener('click', () => window.api.minimize());
+document.getElementById('maximize').addEventListener('click', () => window.api.toggleMaximize());
+document.getElementById('close').addEventListener('click', () => window.api.quit());
+document.getElementById('select-window').addEventListener('click', () => window.api.openPanel(true));
+const imageFile = document.getElementById('image-file');
+document.getElementById('open-image').addEventListener('click', () => imageFile.click());
+document.getElementById('open-image-control').addEventListener('click', () => {
+  hideQuickTooltip();
+  imageFile.click();
+});
+async function openImageFile(file) {
+  if (!file) return;
+  if (file.type && !file.type.startsWith('image/')) {
+    showMessage('That file is not an image.');
+    return;
+  }
+  hideQuickTooltip();
+  try {
+    await openImage(file);
+  } catch (error) {
+    console.error('Failed to open image:', error);
+    showMessage(error.message || 'Could not open this image.');
+  }
+}
+imageFile.addEventListener('change', () => {
+  const file = imageFile.files[0];
+  imageFile.value = '';
+  openImageFile(file);
+});
+// Images can also be dropped onto the projection or pasted from the clipboard.
+let dragDepth = 0;
+addEventListener('dragenter', (e) => {
+  if (!e.dataTransfer || !e.dataTransfer.types.includes('Files')) return;
+  e.preventDefault();
+  dragDepth++;
+  document.body.classList.add('drag-over');
+});
+addEventListener('dragover', (e) => {
+  e.preventDefault();
+  if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy';
+});
+addEventListener('dragleave', () => {
+  dragDepth = Math.max(0, dragDepth - 1);
+  if (!dragDepth) document.body.classList.remove('drag-over');
+});
+addEventListener('drop', (e) => {
+  e.preventDefault();
+  dragDepth = 0;
+  document.body.classList.remove('drag-over');
+  openImageFile(e.dataTransfer && e.dataTransfer.files[0]);
+});
+addEventListener('paste', (e) => {
+  const item = e.clipboardData && [...e.clipboardData.items].find((entry) => entry.type.startsWith('image/'));
+  if (!item) return;
+  e.preventDefault();
+  openImageFile(item.getAsFile());
+});
+function setComparing(value) {
+  if (comparing === value) return;
+  comparing = value;
+  document.body.classList.toggle('comparing', value);
+  projectionDirty = true;
+  if (value) showViewLabel('Original', 0);
+  else hideViewLabel();
+}
+addEventListener('blur', () => setComparing(false));
+addEventListener('keyup', (e) => {
+  if (e.key !== ' ') return;
+  e.preventDefault();
+  setComparing(false);
+});
+// Shortcuts without modifiers: Space compares, 1-7 choose a check, 0 shows the original colors,
+// and + and - change the gray values.
+addEventListener('keydown', (e) => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.key === ' ') {
+    e.preventDefault();
+    if (getProjectionSource()) setComparing(true);
+    return;
+  }
+  if (e.repeat && !['+', '=', '-'].includes(e.key)) return;
+  let action = null;
+  if (e.key >= '1' && e.key <= String(CHECK_VIEWS.length)) action = CHECK_VIEWS[Number(e.key) - 1][0];
+  else if (e.key === '0') action = activeCheck(settings);
+  else if ((e.key === '+' || e.key === '=') && settings.posterize) action = 'more';
+  else if (e.key === '-' && settings.posterize) action = 'fewer';
+  if (!action) return;
+  e.preventDefault();
+  window.api.adjustFilter(action).catch((error) => {
+    console.error('Failed to adjust filter:', error);
+    showMessage('Could not update the projection settings.');
+  });
+});
+let idleTimeout = null;
+const hoverControls = '.window-controls:hover, .quick-access:hover, .image-controls:hover';
+function scheduleIdle() {
+  document.body.classList.remove('idle');
+  if (idleTimeout) clearTimeout(idleTimeout);
+  idleTimeout = setTimeout(() => {
+    idleTimeout = null;
+    // Controls stay while the pointer is on them, during a drag or pan, or with keyboard focus.
+    if (document.querySelector(hoverControls) || dragging || panFrom
+      || document.querySelector('.window-controls :focus-visible, .quick-access :focus-visible, .image-controls :focus-visible')) {
+      scheduleIdle();
+      return;
+    }
+    hideQuickTooltip();
+    document.body.classList.add('idle');
+  }, 2000);
+}
+addEventListener('pointermove', scheduleIdle);
+addEventListener('pointerdown', scheduleIdle);
+addEventListener('keydown', (e) => { if (e.key === 'Tab') scheduleIdle(); });
+addEventListener('keydown', (e) => {
+  if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.repeat) return;
+  const key = e.key.toLowerCase();
+  if (key === 'o') {
+    e.preventDefault();
+    imageFile.click();
+  } else if (key === 'c' && !screenshotButton.disabled) {
+    e.preventDefault();
+    screenshotButton.click();
+  }
+});
+// Discarding an image returns to the captured window, if one is selected.
+discardImageButton.addEventListener('click', () => {
+  hideQuickTooltip();
+  startStream();
+});
+</script>
+</body>
+</html>

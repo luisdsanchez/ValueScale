@@ -21,7 +21,6 @@ contextBridge.exposeInMainWorld('api', {
   dragMove: (p) => ipcRenderer.send('drag-move', p),
   dragEnd: () => ipcRenderer.send('drag-end'),
   openPanel: (expandWindowOptions = false) => ipcRenderer.send('open-panel', expandWindowOptions),
-  resizePanel: (expanded) => ipcRenderer.send('resize-panel', expanded),
   startCropSelection: () => ipcRenderer.invoke('start-crop-selection'),
   getCropSelectionBounds: () => ipcRenderer.invoke('get-crop-selection-bounds'),
   finishCropSelection: () => ipcRenderer.invoke('finish-crop-selection'),

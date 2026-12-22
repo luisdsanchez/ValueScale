@@ -62,8 +62,9 @@
   .actions button:hover { background: var(--accent); color: var(--black); }
   .note { margin: 4px 0 0; color: rgba(255, 255, 255, 0.55); font-size: 11px; line-height: 1.3; }
   .error { margin: 0 0 10px; color: var(--accent); }
-  .window-options { margin-bottom: 10px; padding: 11px 12px; border: 1px solid rgba(255, 255, 255, 0.08); border-radius: 7px; background: #242424; }
-  .window-options h2 { margin: 0 0 10px; color: var(--white); font-size: 12px; font-weight: 600; }
+  .posterize-off-note { margin: 0 0 10px; }
+  .row.disabled { opacity: 0.45; }
+  input[type=range]:disabled { cursor: default; }
   .foot { display: flex; justify-content: space-between; gap: 8px; margin-top: 4px; color: rgba(255, 255, 255, 0.55); font-size: 11px; }
   button { background: none; border: none; color: rgba(255, 255, 255, 0.72); cursor: pointer; padding: 0; font: inherit; }
   button:hover { color: var(--accent); }
@@ -79,7 +80,7 @@
   </div>
   <div class="settings-scroll">
   <div class="settings-content">
-  <section id="window-options" class="window-options">
+  <section id="window-options" class="section">
     <h2>Window options</h2>
     <div class="row">
       <div class="label"><span>Window</span></div>
@@ -122,8 +123,11 @@
       <span class="slider-tick-track"><span class="slider-tick" style="--default-position: 50%"></span></span>
     </div>
   </div>
+  <p id="posterize-off-note" class="note posterize-off-note" hidden>Gray values, brightness and contrast apply to Posterize.</p>
   <label class="toggle"><input id="posterize" type="checkbox"> Posterize</label>
   <div id="posterize-error" class="error" role="alert" hidden></div>
+  <label class="toggle"><input id="grayscale-check" type="checkbox"> Grayscale</label>
+  <div id="grayscale-check-error" class="error" role="alert" hidden></div>
   </div>
   </section>
   <section class="section" aria-labelledby="edge-detection-heading">
@@ -136,25 +140,45 @@
   <p class="note">The hardest edges are bright orange lines. Softer edges gradually return to normal orange and widen into fading halftone dots. Higher sensitivity includes fainter edges.</p>
   <div id="edge-error" class="error" role="alert" hidden></div>
   </section>
-  <section class="section" aria-labelledby="warm-cool-heading">
-  <h2 id="warm-cool-heading">Warm/cool check</h2>
-  <label class="toggle"><input id="warm-cool" type="checkbox"> Show warm/cool map</label>
-  <p class="note">Maps the captured colors from cool blue through neutral gray to warm orange. Only one check can be active at a time.</p>
-  <div id="warm-cool-error" class="error" role="alert" hidden></div>
-  </section>
   <section class="section" aria-labelledby="value-warnings-heading">
   <h2 id="value-warnings-heading">Value warnings</h2>
   <label class="toggle"><input id="value-warnings" type="checkbox"> Show value warnings</label>
   <div class="row">
-    <div class="label"><span>Dark warning (blue)</span><span class="slider-value"><b id="dark-threshold-value"></b><button class="slider-reset" type="button" data-warning-setting="darkThreshold" aria-label="Reset dark warning threshold" title="Reset dark warning threshold">↻</button></span></div>
-    <div class="slider"><input id="dark-threshold" type="range" min="1" max="49" step="1" aria-label="Dark warning threshold"><span class="slider-tick-track"><span class="slider-tick"></span></span></div>
+    <div class="label"><span>Dark warning (blue)</span><span class="slider-value"><b data-value-for="darkThreshold"></b><button class="slider-reset" type="button" data-warning-setting="darkThreshold" aria-label="Reset dark warning threshold" title="Reset dark warning threshold">↻</button></span></div>
+    <div class="slider"><input data-warning-input="darkThreshold" type="range" min="1" max="49" step="1" aria-label="Dark warning threshold"><span class="slider-tick-track"><span class="slider-tick"></span></span></div>
   </div>
   <div class="row">
-    <div class="label"><span>Light warning (orange)</span><span class="slider-value"><b id="light-threshold-value"></b><button class="slider-reset" type="button" data-warning-setting="lightThreshold" aria-label="Reset light warning threshold" title="Reset light warning threshold">↻</button></span></div>
-    <div class="slider"><input id="light-threshold" type="range" min="51" max="99" step="1" aria-label="Light warning threshold"><span class="slider-tick-track"><span class="slider-tick"></span></span></div>
+    <div class="label"><span>Light warning (orange)</span><span class="slider-value"><b data-value-for="lightThreshold"></b><button class="slider-reset" type="button" data-warning-setting="lightThreshold" aria-label="Reset light warning threshold" title="Reset light warning threshold">↻</button></span></div>
+    <div class="slider"><input data-warning-input="lightThreshold" type="range" min="51" max="99" step="1" aria-label="Light warning threshold"><span class="slider-tick-track"><span class="slider-tick"></span></span></div>
   </div>
+  <div id="value-warnings-error" class="error" role="alert" hidden></div>
   </section>
-  <div id="warning-error" class="error" role="alert" hidden></div>
+  <section class="section" aria-labelledby="saturation-heading">
+  <h2 id="saturation-heading">Saturation warnings</h2>
+  <label class="toggle"><input id="saturation-warnings" type="checkbox"> Show saturation warnings</label>
+  <div class="row">
+    <div class="label"><span>Ignore colors darker than</span><span class="slider-value"><b data-value-for="saturationBrightnessThreshold"></b><button class="slider-reset" type="button" data-warning-setting="saturationBrightnessThreshold" aria-label="Reset saturation brightness limit" title="Reset saturation brightness limit">↻</button></span></div>
+    <div class="slider"><input data-warning-input="saturationBrightnessThreshold" type="range" min="0" max="100" step="1" aria-label="Saturation brightness limit"><span class="slider-tick-track"><span class="slider-tick"></span></span></div>
+  </div>
+  <p class="note">Shows the saturation gradient from dull to vivid. Very dark colors are left out to reduce noise.</p>
+  <div id="saturation-error" class="error" role="alert" hidden></div>
+  </section>
+  <section class="section" aria-labelledby="warm-cool-heading">
+  <h2 id="warm-cool-heading">Warm/cool check</h2>
+  <label class="toggle"><input id="warm-cool" type="checkbox"> Show warm/cool map</label>
+  <p class="note">Maps the captured colors from cool blue through neutral gray to warm orange.</p>
+  <div id="warm-cool-error" class="error" role="alert" hidden></div>
+  </section>
+  <section class="section" aria-labelledby="threshold-heading">
+  <h2 id="threshold-heading">Threshold check</h2>
+  <label class="toggle"><input id="threshold-check" type="checkbox"> Show threshold check</label>
+  <div class="row">
+    <div class="label"><span>Level</span><span class="slider-value"><b data-value-for="thresholdLevel"></b><button class="slider-reset" type="button" data-warning-setting="thresholdLevel" aria-label="Reset threshold level" title="Reset threshold level">↻</button></span></div>
+    <div class="slider"><input data-warning-input="thresholdLevel" type="range" min="0" max="255" step="1" aria-label="Threshold level"><span class="slider-tick-track"><span class="slider-tick"></span></span></div>
+  </div>
+  <p class="note">Values below the level turn black and the rest white. Only one check can be active at a time.</p>
+  <div id="threshold-error" class="error" role="alert" hidden></div>
+  </section>
   <div class="foot">
     <span id="app-version">ValueScale · Version unavailable</span>
     <span>by LuisDiegoArt</span>
@@ -184,32 +208,41 @@ const els = {
   brightness: document.getElementById('brightness'),
   contrast: document.getElementById('contrast'),
 };
-const posterize = document.getElementById('posterize');
-const posterizeError = document.getElementById('posterize-error');
+const out = {
+  levels: document.getElementById('vl'),
+  brightness: document.getElementById('vb'),
+  contrast: document.getElementById('vc'),
+};
 const filterSettings = document.getElementById('filter-settings');
-const valueWarnings = document.getElementById('value-warnings');
-const edgeDetection = document.getElementById('edge-detection');
+const posterizeOffNote = document.getElementById('posterize-off-note');
 const edgeSensitivity = document.getElementById('edge-sensitivity');
 const edgeSensitivityValue = document.getElementById('edge-sensitivity-value');
-const edgeError = document.getElementById('edge-error');
-const warmCool = document.getElementById('warm-cool');
-const warmCoolError = document.getElementById('warm-cool-error');
-const warningThresholds = {
-  darkThreshold: document.getElementById('dark-threshold'),
-  lightThreshold: document.getElementById('light-threshold'),
-};
-const warningThresholdValues = {
-  darkThreshold: document.getElementById('dark-threshold-value'),
-  lightThreshold: document.getElementById('light-threshold-value'),
-};
-const warningThresholdDefaults = {
-  darkThreshold: 2,
-  lightThreshold: 97,
-};
-const warningError = document.getElementById('warning-error');
-const windowOptions = document.getElementById('window-options');
 const windowList = document.getElementById('window-list');
 const sourceError = document.getElementById('source-error');
+// Check toggles: the setting they show, the filter action that toggles it, and where errors go.
+const checkToggles = [
+  ['posterize', 'posterize', 'posterize', 'posterize-error'],
+  ['grayscale-check', 'grayscaleCheck', 'grayscaleCheck', 'grayscale-check-error'],
+  ['edge-detection', 'edgeDetection', 'edgeDetection', 'edge-error'],
+  ['value-warnings', 'valueWarnings', 'valueWarnings', 'value-warnings-error'],
+  ['saturation-warnings', 'saturationWarnings', 'saturationWarnings', 'saturation-error'],
+  ['warm-cool', 'warmCool', 'warmCool', 'warm-cool-error'],
+  ['threshold-check', 'thresholdCheck', 'thresholdCheck', 'threshold-error'],
+].map(([id, key, action, errorId]) => ({
+  input: document.getElementById(id), key, action, error: document.getElementById(errorId),
+}));
+// Sliders saved through set-warning-settings, with their defaults and units.
+const warningSliders = {
+  darkThreshold: { defaultValue: 2, unit: '%', errorId: 'value-warnings-error' },
+  lightThreshold: { defaultValue: 97, unit: '%', errorId: 'value-warnings-error' },
+  saturationBrightnessThreshold: { defaultValue: 10, unit: '%', errorId: 'saturation-error' },
+  thresholdLevel: { defaultValue: 128, unit: '', errorId: 'threshold-error' },
+};
+for (const [key, slider] of Object.entries(warningSliders)) {
+  slider.input = document.querySelector(`[data-warning-input="${key}"]`);
+  slider.output = document.querySelector(`[data-value-for="${key}"]`);
+  slider.error = document.getElementById(slider.errorId);
+}
 window.api.getAppVersion().then((version) => {
   document.getElementById('app-version').textContent = `ValueScale v${version}`;
 }).catch((error) => {
@@ -220,11 +253,6 @@ const adjustmentRange = { min: -100, max: 100 };
 const settingRanges = {
   brightness: { min: -100, neutral: 10, max: 100 },
   contrast: { min: 0.5, neutral: 1.43, max: 3 },
-};
-const out = {
-  levels: document.getElementById('vl'),
-  brightness: document.getElementById('vb'),
-  contrast: document.getElementById('vc'),
 };
 function toAdjustment(key, value) {
   const range = settingRanges[key];
@@ -244,25 +272,42 @@ function formatAdjustment(key, value) {
   const formatted = value > 0 ? `+${value}` : value;
   return key === 'brightness' ? `${formatted}%` : formatted;
 }
+function errorText(error) {
+  return error && error.message ? error.message : String(error);
+}
+// Runs an update; on failure shows the error beside the control and restores the saved values.
+async function update(errorElement, request) {
+  errorElement.hidden = true;
+  try {
+    await request();
+  } catch (error) {
+    if (currentSettings) show(currentSettings);
+    errorElement.textContent = errorText(error);
+    errorElement.hidden = false;
+  }
+}
 function show(s) {
   for (const k in els) {
     const value = k === 'levels' ? s[k] - 2 : toAdjustment(k, s[k]);
     els[k].value = value;
     out[k].textContent = formatAdjustment(k, value);
   }
-  posterize.checked = s.posterize;
-  valueWarnings.checked = s.valueWarnings;
-  edgeDetection.checked = s.edgeDetection;
+  // Gray values, brightness and contrast only change the posterized image.
+  filterSettings.querySelectorAll('.row').forEach((row) => {
+    row.classList.toggle('disabled', !s.posterize);
+    row.querySelectorAll('input, button').forEach((control) => { control.disabled = !s.posterize; });
+  });
+  posterizeOffNote.hidden = Boolean(s.posterize);
+  for (const toggle of checkToggles) toggle.input.checked = Boolean(s[toggle.key]);
   edgeSensitivity.value = s.edgeSensitivity;
   edgeSensitivityValue.textContent = `${s.edgeSensitivity}%`;
-  warmCool.checked = s.warmCool;
-  for (const key in warningThresholds) {
-    warningThresholds[key].value = s[key];
-    warningThresholdValues[key].textContent = `${s[key]}%`;
+  for (const [key, slider] of Object.entries(warningSliders)) {
+    slider.input.value = s[key];
+    slider.output.textContent = `${s[key]}${slider.unit}`;
   }
 }
 function showError(error) {
-  sourceError.textContent = error && error.message ? error.message : String(error);
+  sourceError.textContent = errorText(error);
   sourceError.hidden = false;
 }
 async function refreshWindows(selectedName) {
@@ -274,9 +319,6 @@ async function refreshWindows(selectedName) {
   placeholder.disabled = true;
   placeholder.selected = true;
   windowList.append(placeholder);
-  if (!windows.length) {
-    return;
-  }
   for (const source of windows) {
     const option = document.createElement('option');
     option.value = source.id;
@@ -297,6 +339,12 @@ function applySettings(s) {
 }
 window.api.getSettings().then(applySettings).catch(showError);
 window.api.onSettings(applySettings);
+// Opened from "Choose a window to capture": go straight to the window list.
+window.api.onOpenWindowOptions(() => {
+  settingsScroll.scrollTop = 0;
+  windowList.focus();
+});
+
 for (const k in els) {
   els[k].addEventListener('input', () => {
     const value = Number(els[k].value);
@@ -345,79 +393,37 @@ document.getElementById('reset-area').addEventListener('click', async () => {
     showError(error);
   }
 });
-posterize.addEventListener('change', async () => {
-  posterizeError.hidden = true;
-  try {
-    await window.api.adjustFilter('posterize');
-  } catch (error) {
-    if (currentSettings) show(currentSettings);
-    posterizeError.textContent = error && error.message ? error.message : String(error);
-    posterizeError.hidden = false;
-  }
-});
-async function updateWarnings(patch) {
-  warningError.hidden = true;
-  try {
-    await window.api.setWarningSettings(patch);
-  } catch (error) {
-    if (currentSettings) show(currentSettings);
-    warningError.textContent = error && error.message ? error.message : String(error);
-    warningError.hidden = false;
-  }
+for (const toggle of checkToggles) {
+  toggle.input.addEventListener('change', () => {
+    update(toggle.error, () => window.api.adjustFilter(toggle.action));
+  });
 }
-valueWarnings.addEventListener('change', () => {
-  updateWarnings({ valueWarnings: valueWarnings.checked });
-});
-async function updateEdgeSettings(patch) {
-  edgeError.hidden = true;
-  try {
-    await window.api.setEdgeSettings(patch);
-  } catch (error) {
-    if (currentSettings) show(currentSettings);
-    edgeError.textContent = error && error.message ? error.message : String(error);
-    edgeError.hidden = false;
-  }
-}
-edgeDetection.addEventListener('change', () => {
-  updateEdgeSettings({ edgeDetection: edgeDetection.checked });
-});
-warmCool.addEventListener('change', async () => {
-  warmCoolError.hidden = true;
-  try {
-    await window.api.adjustFilter('warmCool');
-  } catch (error) {
-    if (currentSettings) show(currentSettings);
-    warmCoolError.textContent = error && error.message ? error.message : String(error);
-    warmCoolError.hidden = false;
-  }
-});
 document.querySelector('[data-edge-setting="edgeSensitivity"]').addEventListener('click', () => {
   edgeSensitivity.value = 35;
   edgeSensitivityValue.textContent = '35%';
-  updateEdgeSettings({ edgeSensitivity: 35 });
+  update(document.getElementById('edge-error'), () => window.api.setEdgeSettings({ edgeSensitivity: 35 }));
 });
 edgeSensitivity.addEventListener('input', () => {
   edgeSensitivityValue.textContent = `${edgeSensitivity.value}%`;
 });
 edgeSensitivity.addEventListener('change', () => {
-  updateEdgeSettings({ edgeSensitivity: Number(edgeSensitivity.value) });
+  update(document.getElementById('edge-error'),
+    () => window.api.setEdgeSettings({ edgeSensitivity: Number(edgeSensitivity.value) }));
 });
-for (const key in warningThresholds) {
-  const input = warningThresholds[key];
-  const defaultValue = warningThresholdDefaults[key];
+for (const [key, slider] of Object.entries(warningSliders)) {
+  const { input, output, defaultValue, unit } = slider;
   const position = (defaultValue - Number(input.min)) / (Number(input.max) - Number(input.min)) * 100;
   input.parentElement.querySelector('.slider-tick').style.setProperty('--default-position', `${position}%`);
+  const save = (value) => update(slider.error, () => window.api.setWarningSettings({ [key]: value }));
   document.querySelector(`[data-warning-setting="${key}"]`).addEventListener('click', () => {
     input.value = defaultValue;
-    warningThresholdValues[key].textContent = `${defaultValue}%`;
-    updateWarnings({ [key]: defaultValue });
+    output.textContent = `${defaultValue}${unit}`;
+    save(defaultValue);
   });
   input.addEventListener('input', () => {
-    warningThresholdValues[key].textContent = `${input.value}%`;
+    output.textContent = `${input.value}${unit}`;
   });
-  input.addEventListener('change', () => {
-    updateWarnings({ [key]: Number(input.value) });
-  });
+  input.addEventListener('change', () => save(Number(input.value)));
 }
 addEventListener('keydown', (e) => { if (e.key === 'Escape') window.close(); });
 </script>

@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, desktopCapturer, session, dialog, clipboard, nativeImage } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, desktopCapturer, session, clipboard, nativeImage } = require('electron');
 const { execFile } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -6,10 +6,9 @@ const autoUpdater = require(path.join(__dirname, 'auto-updater'));
 
 const FULL_CROP = { x: 0, y: 0, w: 1, h: 1 };
 const PANEL_WIDTH = 320;
-const PANEL_COLLAPSED_HEIGHT = 450;
-const PANEL_EXPANDED_HEIGHT = 450;
+const PANEL_HEIGHT = 450;
 const FILTER_DEFAULTS = { levels: 6, brightness: 10, contrast: 1.43, posterize: true };
-const CHECKS = ['edgeDetection', 'warmCool', 'saturationWarnings', 'valueWarnings', 'thresholdCheck', 'posterize'];
+const CHECKS = ['edgeDetection', 'warmCool', 'saturationWarnings', 'valueWarnings', 'thresholdCheck', 'posterize', 'grayscaleCheck'];
 function withExclusiveChecks(current, patch) {
   const next = { ...current, ...patch };
   const selected = CHECKS.find((key) => patch[key] === true);
@@ -30,6 +29,7 @@ const DEFAULTS = {
   lightThreshold: 97,
   thresholdCheck: false,
   thresholdLevel: 128,
+  grayscaleCheck: false,
   edgeDetection: false,
   edgeSensitivity: 35,
   warmCool: false,
@@ -320,15 +320,15 @@ function fitWindowToAspectRatio(ratio, display, bounds = win.getBounds()) {
   }
 }
 
-function sendBounds() {
+// Refits the window when it moves to another monitor, and remembers its position.
+function handleBoundsChange() {
   if (!win || win.isDestroyed()) return;
-  let b = win.getBounds();
-  const d = screen.getDisplayMatching(b);
-  if (d.id !== windowDisplayId) {
-    windowDisplayId = d.id;
-    const ratio = projectionAspectRatio || d.bounds.width / d.bounds.height;
-    fitWindowToAspectRatio(ratio, d, b);
-    b = win.getBounds();
+  const bounds = win.getBounds();
+  const display = screen.getDisplayMatching(bounds);
+  if (display.id !== windowDisplayId) {
+    windowDisplayId = display.id;
+    const ratio = projectionAspectRatio || display.bounds.width / display.bounds.height;
+    fitWindowToAspectRatio(ratio, display, bounds);
   }
   scheduleWindowStateSave();
 }
@@ -337,6 +337,27 @@ function pinOnTop(w, protectFromCapture) {
   w.setAlwaysOnTop(true, 'screen-saver');
   w.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
   w.setContentProtection(protectFromCapture);
+  // A file dropped outside a drop target would otherwise replace the page.
+  w.webContents.on('will-navigate', (event) => event.preventDefault());
+}
+
+// Settings the panel sliders send continuously; checks go through withExclusiveChecks.
+const SLIDER_SETTINGS = {
+  levels: (value) => Number.isInteger(value) && value >= 2 && value <= 10,
+  brightness: (value) => Number.isInteger(value) && value >= -100 && value <= 100,
+  contrast: (value) => Number.isFinite(value) && value >= 0.5 && value <= 3,
+};
+function validSettingsPatch(patch) {
+  if (!patch || typeof patch !== 'object' || Array.isArray(patch)) return null;
+  const valid = {};
+  for (const [key, value] of Object.entries(patch)) {
+    if (SLIDER_SETTINGS[key] ? SLIDER_SETTINGS[key](value) : CHECKS.includes(key) && typeof value === 'boolean') {
+      valid[key] = value;
+    } else {
+      console.warn('Ignored invalid setting:', key, value);
+    }
+  }
+  return valid;
 }
 
 function createMain() {
@@ -362,10 +383,10 @@ function createMain() {
   });
   win.setAspectRatio(aspectRatio);
   pinOnTop(win, false);
-  win.loadFile(path.join(__dirname, 'index-1.3.8.html'));
-  win.webContents.on('did-finish-load', sendBounds);
-  win.on('move', sendBounds);
-  win.on('resize', sendBounds);
+  win.loadFile(path.join(__dirname, 'index-1.3.9.html'));
+  win.webContents.on('did-finish-load', handleBoundsChange);
+  win.on('move', handleBoundsChange);
+  win.on('resize', handleBoundsChange);
   win.on('maximize', scheduleWindowStateSave);
   win.on('unmaximize', scheduleWindowStateSave);
   win.on('close', flushWindowStateSave);
@@ -391,14 +412,13 @@ function openPanel(expandWindowOptions = false) {
     return;
   }
   if (panel && !panel.isDestroyed()) {
-    const bounds = panel.getBounds();
-    panel.setBounds(getPanelBounds(bounds.height, bounds));
+    panel.setBounds(getPanelBounds(PANEL_HEIGHT, panel.getBounds()));
     if (expandWindowOptions) panel.webContents.send('open-window-options');
     panel.focus();
     return;
   }
   panel = new BrowserWindow({
-    ...getPanelBounds(PANEL_COLLAPSED_HEIGHT),
+    ...getPanelBounds(PANEL_HEIGHT),
     icon: iconFile,
     frame: false,
     transparent: true,
@@ -515,6 +535,7 @@ app.whenReady().then(() => {
   });
   ipcMain.handle('adjust-filter', (_e, action) => {
     const patch = {
+      grayscaleCheck: () => ({ grayscaleCheck: !settings.grayscaleCheck }),
       posterize: () => ({ posterize: !settings.posterize }),
       valueWarnings: () => ({ valueWarnings: !settings.valueWarnings }),
       saturationWarnings: () => ({ saturationWarnings: !settings.saturationWarnings }),
@@ -672,14 +693,15 @@ app.whenReady().then(() => {
     if (cropSelector && !cropSelector.isDestroyed()) cropSelector.close();
   });
   ipcMain.on('set-settings', (_e, patch) => {
-    settings = withExclusiveChecks(settings, patch);
-    delete settings.grayscale;
+    const valid = validSettingsPatch(patch);
+    if (!valid || !Object.keys(valid).length) return;
+    settings = withExclusiveChecks(settings, valid);
     scheduleSettingsSave();
     sendSettings();
   });
   ipcMain.on('drag-start', (_e, p) => { drag = { sx: p.x, sy: p.y, b: win.getBounds() }; });
   ipcMain.on('drag-move', (_e, p) => {
-    if (!drag || !win) return;
+    if (!drag || !win || win.isDestroyed()) return;
     win.setBounds({
       x: Math.round(drag.b.x + p.x - drag.sx),
       y: Math.round(drag.b.y + p.y - drag.sy),
@@ -690,11 +712,6 @@ app.whenReady().then(() => {
   ipcMain.on('drag-end', () => { drag = null; });
 
   ipcMain.on('open-panel', (_e, expandWindowOptions) => openPanel(Boolean(expandWindowOptions)));
-  ipcMain.on('resize-panel', (_e, expanded) => {
-    if (!panel || panel.isDestroyed() || !win || win.isDestroyed()) return;
-    const requestedHeight = expanded ? PANEL_EXPANDED_HEIGHT : PANEL_COLLAPSED_HEIGHT;
-    panel.setBounds(getPanelBounds(requestedHeight, panel.getBounds()));
-  });
   ipcMain.on('window-minimize', () => {
     if (win && !win.isDestroyed()) win.minimize();
   });
